@@ -291,6 +291,11 @@ function handle(m) {
       break;
     }
     case "tts_state": applyTts(!!m.on); break;
+    case "tts_stop":  // you started talking over Claude
+      if ("speechSynthesis" in window) speechSynthesis.cancel();
+      currentUtterance = null;
+      pauseListening(false);
+      break;
     case "hud_state": applyHud(!!m.on, m.available !== false); break;
     case "cleared": {
       feed.innerHTML = "";
@@ -398,7 +403,7 @@ let ttsStartedAt = 0;
 
 function speak(text) {
   if (!ttsOn || !("speechSynthesis" in window) || !text) return;
-  if (stt === "whisper") send({ type: "tts", speaking: true, chars: text.length });
+  if (stt === "whisper") send({ type: "tts", speaking: true, chars: text.length, text });
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   if (zhVoice) u.voice = zhVoice;

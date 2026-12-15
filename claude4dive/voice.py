@@ -57,7 +57,7 @@ def _add_cuda_dll_dirs() -> None:
 class Segmenter:
     """Cuts a stream of 30 ms frames into utterances, using loudness against an adaptive noise floor."""
 
-    def __init__(self, silence_end: float = 1.0, min_voiced: float = 0.3, max_len: float = 30.0,
+    def __init__(self, silence_end: float = 1.0, min_voiced: float = 0.2, max_len: float = 30.0,
                  preroll: float = 0.3, start_after: float = 0.12):
         self.silence_frames = max(1, round(silence_end / FRAME_SEC))
         self.min_voiced_frames = max(1, round(min_voiced / FRAME_SEC))
@@ -114,6 +114,20 @@ class Segmenter:
 
 _CJK_END = re.compile(r"[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]$")
 _CJK_START = re.compile(r"^[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]")
+
+
+_NOT_WORD = re.compile(r"[\W_]+")
+
+
+def is_echo(piece: str, spoken: str) -> bool:
+    """Does a recognized piece look like a stretch of what Claude was reading aloud?"""
+    a, b = _NOT_WORD.sub("", piece.lower()), _NOT_WORD.sub("", spoken.lower())
+    if not a or not b:
+        return False
+    if len(a) <= 3:  # "好了" echoing a short answer; but "确认" said over "需要你确认：…" is you
+        return len(b) <= 6 and a in b
+    grams = {a[i:i + 2] for i in range(len(a) - 1)}
+    return sum(g in b for g in grams) / len(grams) >= 0.6
 
 
 def join_pieces(parts: list[str]) -> str:
@@ -308,7 +322,7 @@ class VoiceListener:
 
     def __init__(self, on_text: Callable[[str], None], emit: Callable[[dict], None], *,
                  engines: list, silence: float = 1.0, mic: str = "", hold: float = 1.0,
-                 quick: Optional[Callable[[str], bool]] = None):
+                 quick: Optional[Callable[[str], bool]] = None, duplex: bool = True):
         assert engines
         self.on_text = on_text
         # A pause cuts a piece after `silence` seconds and recognition starts at once, but the text is
@@ -321,6 +335,12 @@ class VoiceListener:
         self._held_since = 0.0
         self._inflight = 0
         self._hold_cv = threading.Condition()
+        # duplex: keep listening while Claude reads an answer aloud. Pieces that are only Claude's
+        # own voice coming back through speakers are dropped by comparing them with what was read.
+        self.duplex = duplex
+        self._tts_text = ""
+        self._tts_start = 0.0
+        self._tts_end: Optional[float] = None
         self.emit = emit
         self.mic = mic
         self.engines = engines
@@ -446,13 +466,33 @@ class VoiceListener:
     def toggle(self) -> None:
         self.set_enabled(not self.enabled)
 
-    def set_muted(self, muted: bool, max_seconds: float = 30.0) -> None:
-        """Ignore the microphone while Claude is speaking (and briefly after).
+    def set_muted(self, muted: bool, max_seconds: float = 30.0, text: str = "") -> None:
+        """Claude starts or stops reading aloud.
 
-        max_seconds caps the mute in case the panel never reports the end of speech.
+        duplex: keep listening and remember what is being read, to tell your voice from its echo.
+        Otherwise ignore the microphone meanwhile (and briefly after); max_seconds caps that in
+        case the panel never reports the end of speech.
         """
-        self._muted_until = time.monotonic() + (max_seconds if muted else 0.35)
+        now = time.monotonic()
+        if self.duplex:
+            if muted:
+                self._tts_text, self._tts_start, self._tts_end = text, now, now + max_seconds
+            elif self._tts_end is None or self._tts_end > now:
+                self._tts_end = now
+            return
+        self._muted_until = now + (max_seconds if muted else 0.35)
         self.segmenter.reset()
+
+    def _speaking(self) -> bool:
+        return bool(self._tts_text) and self._tts_end is not None and time.monotonic() < self._tts_end
+
+    def _echo(self, text: str, started: float) -> bool:
+        """A piece that began while Claude was reading and matches what it read is its own voice."""
+        if not self._tts_text or self._tts_end is None:
+            return False
+        if not (self._tts_start - 0.2 <= started <= self._tts_end + 0.3):
+            return False
+        return is_echo(text, self._tts_text)
 
     def wait_ready(self, timeout: Optional[float] = None) -> bool:
         return self._ready.wait(timeout) and self.status == "ready"
@@ -529,7 +569,7 @@ class VoiceListener:
             except Exception:
                 traceback.print_exc()
             finally:
-                self._deliver(text, ended)
+                self._deliver(text, ended, len(audio) / SAMPLE_RATE)
 
     def _transcribe_one(self, audio: np.ndarray) -> str:
         if not self._ready.is_set():
@@ -551,8 +591,15 @@ class VoiceListener:
         return text
 
     # ------------------------------------------------------------ holding for more
-    def _deliver(self, text: str, ended: float) -> None:
+    def _deliver(self, text: str, ended: float, seconds: float = 0.0) -> None:
         """A recognized piece: hold it in case you keep talking, or send a quick command at once."""
+        if text and self.duplex:
+            if self._echo(text, ended - seconds):
+                print(f"  [voice] dropped as Claude's own voice: {text!r}")
+                text = ""
+            elif self._speaking():
+                self._tts_end = time.monotonic()
+                self.emit({"type": "tts_stop"})  # you talked over Claude: stop reading
         held: list[str] = []
         command = ""
         with self._hold_cv:

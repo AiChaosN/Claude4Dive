@@ -86,6 +86,9 @@ class Settings:
     voice_silence: float = field(default_factory=lambda: float(os.getenv("CLAUDE4DIVE_VOICE_SILENCE", "1.0")))
     # After a pause, wait this much longer before sending, in case you keep talking (0 = send at once).
     voice_hold: float = field(default_factory=lambda: float(os.getenv("CLAUDE4DIVE_VOICE_HOLD", "1.0")))
+    # Keep listening while Claude reads aloud (its echo is filtered out, and talking over it stops it).
+    # 0: mute the microphone while it reads, for speakers in a room where the filter isn't enough.
+    listen_while_speaking: bool = field(default_factory=lambda: _env_bool("CLAUDE4DIVE_LISTEN_WHILE_SPEAKING", True))
     mic: str = field(default_factory=lambda: os.getenv("CLAUDE4DIVE_MIC", ""))  # device name or index
     mic_on_start: bool = field(default_factory=lambda: _env_bool("CLAUDE4DIVE_MIC_ON_START", True))
     # Speech out (read Claude's answers aloud) and the floating HUD.

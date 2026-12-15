@@ -440,6 +440,15 @@ class Agent:
             else:
                 self._set_state("idle")
                 self._close_task()
+                # Something you said in the last instant, after the final answer was taken: carry on with it.
+                late = [] if self.stop_event.is_set() else self._drain_steer()
+                if late:
+                    me = threading.current_thread()
+                    threading.Thread(target=self._carry_on, args=(me, late), name="agent-late", daemon=True).start()
+
+    def _carry_on(self, previous: threading.Thread, late: list[str]) -> None:
+        previous.join()
+        self.submit("\n".join(late))
 
     def _close_task(self) -> None:
         task, self._task = self._task, None

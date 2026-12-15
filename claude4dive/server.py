@@ -311,7 +311,7 @@ def _start_voice() -> None:
         print("  [voice] no recognizer available; using the browser's speech recognition.")
         return
     voice = VoiceListener(route_text, hub.emit, engines=engines, silence=settings.voice_silence, mic=settings.mic,
-                          hold=settings.voice_hold, quick=is_quick)
+                          hold=settings.voice_hold, quick=is_quick, duplex=settings.listen_while_speaking)
     hub.emit(voice.info())
 
     def enable_when_ready() -> None:
@@ -463,9 +463,10 @@ async def ws_endpoint(ws: WebSocket):
             elif kind == "mic" and voice is not None:
                 voice.set_enabled(bool(msg.get("on")))
             elif kind == "tts" and voice is not None:
-                # The panel is speaking: don't let the microphone hear Claude's own voice.
-                chars = int(msg.get("chars") or 0)
-                voice.set_muted(bool(msg.get("speaking")), max_seconds=min(45.0, 1.5 + chars / 3.5))
+                # The panel is reading aloud: tell the listener, so Claude's own voice is not taken for yours.
+                said = str(msg.get("text") or "")[:2000]
+                chars = int(msg.get("chars") or len(said))
+                voice.set_muted(bool(msg.get("speaking")), max_seconds=min(45.0, 1.5 + chars / 3.5), text=said)
             elif kind == "tts_set":
                 set_tts(bool(msg.get("on")))
             elif kind == "hud_set":

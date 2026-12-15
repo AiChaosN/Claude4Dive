@@ -1,104 +1,108 @@
 # Claude4Dive
 
-简体中文 | [English](README.en.md)
+English | [简体中文](README.zh-CN.md)
 
-> 🤖 **本项目由 Claude 完成**：调研、选型、代码、测试和文档都由 [Claude Code](https://claude.com/claude-code)（Claude Opus 5.5）完成，作者负责提需求、做决定，并在日常使用中验证、提出优化。
+> 🤖 **Built by Claude**: the research, design choices, code, tests and docs were done by [Claude Code](https://claude.com/claude-code) (Claude Opus 5.5). The author set the requirements, made the decisions, and tested it in daily use, asking for improvements along the way.
 
-**说一句话，Claude 就直接操作你的 Windows 电脑。** 你可以在旁边看着它做什么，随时补充指令或者叫停；指着屏幕上的某块区域问"这是干嘛的"，它会在屏幕上框出来给你解释。
+**Say something, and Claude operates your Windows PC.** You can watch what it does, add instructions while it works, or stop it at any time. Point at part of the screen and ask "what is this?", and it draws a box around it and explains.
 
-[![Claude4Dive 实现原理](docs/images/figures-zh.png)](https://aichaosn.github.io/Claude4Dive/how-it-works.html?lang=zh)
+[![How Claude4Dive works](docs/images/figures-en.png)](https://aichaosn.github.io/Claude4Dive/how-it-works.html?lang=en)
 
-## 为什么做这个
+## Why
 
-2026/12/15，OpenAI 发布了 Skydive：用说话的方式让 ChatGPT 实时操作电脑。我想让 Claude 也做一个类似的产品，于是有了 Claude4Dive。它用 Claude API 的 computer use 能力操作电脑，在此基础上做了一些优化：
+On 2026/12/15 OpenAI released Skydive, which lets ChatGPT operate your computer in real time while you talk to it. I wanted Claude to have something similar, so I built Claude4Dive. It uses the computer use capability of the Claude API, with a few improvements on top:
 
-- **Claude 有自己的指针**：它用一个橙色的指针点击、滚动，不抢你的鼠标，你可以一边用电脑一边让它干活。
-- **屏幕画布**：一层透明的覆盖层，Claude 可以在上面框选、标注、写说明，你看得见，Claude 的截图里看不到。
-- **指着问**：你的鼠标位置会告诉 Claude，"这个""这一片"能对上。
-- **本地语音识别**：一直在听，面板最小化也能用；Claude 干活时可以插话补充。
-- **换模型**：Opus 5.5 / Sonnet 5.5 / Haiku 5.5，说"换成 Haiku"就行，简单任务更快更便宜。
-- **少说多做**：下命令时只做不说，做完一句"好了"；问问题时才认真回答。
-- **分寸**：你说清楚了就直接做；涉及花钱、永久删除、账号安全，或者内容是 Claude 自己写的（比如替你回消息），会先问你。
-- **记得做过的事**：重启或开新对话后，"取消之前订的会议"也能对上是哪一个。
+- **Claude has its own pointer**: it clicks and scrolls with an orange pointer and leaves your mouse alone, so you can keep using the computer while it works.
+- **On-screen canvas**: a transparent layer where Claude can draw boxes, marks and notes. You see them; Claude's screenshots don't.
+- **Point and ask**: your mouse position is sent along, so "this" and "here" mean what you are pointing at.
+- **Local speech recognition**: always listening, even with the panel minimized; you can talk to Claude while it is working.
+- **Model switching**: Opus 5.5 / Sonnet 5.5 / Haiku 5.5. Say "换成 Haiku" (switch to Haiku) for simple tasks that should be fast and cheap.
+- **Does more, says less**: commands are carried out with a short "done"; questions get a proper answer.
+- **Sensible confirmations**: a clear request is carried out directly. It asks first when money is involved, when something is deleted permanently, for account and security settings, or when Claude wrote the content itself (for example a reply on your behalf).
+- **Remembers what it did**: after a restart or a new conversation, "cancel the meeting you booked earlier" still finds the right one.
 
-## 整体框架
+The voice commands and the UI are in Chinese for now; typed instructions work in any language.
 
-[![Claude4Dive 架构图：麦克风 → 切句 → 本地语音识别 → 指令路由 → Agent 循环 ⇄ Claude API → 执行动作 / 截图 → 面板朗读和屏幕画布](docs/images/hero-zh.png)](https://aichaosn.github.io/Claude4Dive/how-it-works.html?lang=zh)
+## Architecture
 
-一句话的完整路径：麦克风一直在收音，本地按音量切出一句话，交给本地 ASR 转成文字；"确认""停""换成 Haiku"这类短句直接执行，其余的交给 Claude。Claude 看着屏幕截图决定点哪里、输入什么，本地程序用它自己的指针执行，每批动作后自动截一张新图发回去，循环到任务完成。回答显示在屏幕浮窗里，并朗读出来。
+[![Claude4Dive architecture: microphone → sentence cutter → local speech recognition → command router → agent loop ⇄ Claude API → actions / screenshots → panel voice and screen canvas](docs/images/hero-en.png)](https://aichaosn.github.io/Claude4Dive/how-it-works.html?lang=en)
 
-**[在线阅读完整的实现原理 →](https://aichaosn.github.io/Claude4Dive/how-it-works.html?lang=zh)**（点图也可以打开）。架构图可以一步步点亮，中英双语，源文件是 [docs/how-it-works.html](docs/how-it-works.html)。
+The path of one sentence: the microphone is always on, and speech is cut into sentences locally by loudness and passed to a local ASR. Short commands such as "confirm", "stop" or "switch to Haiku" are handled directly; everything else goes to Claude. Claude looks at a screenshot and decides where to click and what to type, the local program carries that out with Claude's own pointer, and after each batch of actions a fresh screenshot is sent back, until the task is done. The answer appears in an on-screen card and is read aloud.
 
-## 需要准备
+**[Read the full explainer online →](https://aichaosn.github.io/Claude4Dive/how-it-works.html?lang=en)** (or click the diagram). You can step through the diagram; it is in English and Chinese, and its source is [docs/how-it-works.html](docs/how-it-works.html).
 
-- **Windows 10 / 11**，Python 3.10 或更新版本。
-- **Claude API key**：在 [Claude Console](https://platform.claude.com/settings/keys) 创建。按用量计费，面板底部会实时显示花费。
-- **本地 ASR（语音转文字），二选一**：
-  - **推荐：[说说 shuoshuo](https://github.com/AiChaosN/shuoshuo)**。Qwen3-ASR-1.7B 识别服务，部署在一台有 NVIDIA 显卡的电脑上（本机，或者局域网 / Tailscale 里的另一台），中文更准，还能配热词。电脑上装了说说客户端的话，Claude4Dive 会自动读它的配置，不用再填。
-  - **内置：faster-whisper**（`large-v3-turbo`），直接在本机跑。有 NVIDIA 显卡更快，没有也能用 CPU。第一次运行会下载约 1.6 GB 模型和约 2 GB CUDA 库。说说连不上时也会自动用它顶上。
-- **TTS（朗读回答）**：目前用面板里浏览器自带的语音（Edge 的"晓晓"），不用另外部署。后续也可以再部署本地 TTS 模型，做更自然的 AI 语音反馈。
+## What you need
 
-## 快速开始
+- **Windows 10 / 11** and Python 3.10 or newer.
+- **A Claude API key** from the [Claude Console](https://platform.claude.com/settings/keys). Usage is billed per token; the panel shows the running cost.
+- **A local ASR (speech to text), one of**:
+  - **Recommended: [shuoshuo](https://github.com/AiChaosN/shuoshuo)**, a Qwen3-ASR-1.7B recognition server for a machine with an NVIDIA GPU (this PC, or another one on your LAN or Tailscale). It is more accurate for Mandarin and supports hotwords. If the shuoshuo client is installed, Claude4Dive reads its settings automatically.
+  - **Built in: faster-whisper** (`large-v3-turbo`), running on this PC. Faster with an NVIDIA GPU, but the CPU works too. The first run downloads about 1.6 GB of model and about 2 GB of CUDA libraries. It also takes over automatically when shuoshuo cannot be reached.
+- **TTS (reading answers aloud)**: for now the panel uses the browser's built-in voices (Edge's neural voices), so nothing else needs to be deployed. A local TTS model can be added later for more natural voice feedback.
 
-1. 下载代码（`git clone`，或者 GitHub 页面上的 Code → Download ZIP 后解压）。
-2. 双击 `start.bat`（或在 PowerShell 里运行 `.\start.bat`）。第一次会自动找 Python、建虚拟环境、装依赖，然后用记事本打开 `.env`。
-   - 提示找不到 Python：去 python.org 装 3.12，勾选 "Add python.exe to PATH"。
-   - Windows 弹出"已保护你的电脑"：点"更多信息"→"仍要运行"。
-3. 在 `ANTHROPIC_API_KEY=` 后面填你的 key，保存。
-4. 先跑一次自检：`.\start.bat --check`。它用一张合成的灰图把三个模型各测一次，再检查说说服务能不能连上，不看也不动你的屏幕，花费不到 $0.05。
-5. 运行 `.\start.bat`。控制面板会以小窗打开：多显示器时放在另一块屏上，单显示器时贴在右边缘。语音识别准备好后麦克风会自动打开，直接说话就行。
+## Quick start
 
-## 用法
+1. Get the code (`git clone`, or Code → Download ZIP on GitHub and extract it).
+2. Double-click `start.bat` (or run `.\start.bat` in PowerShell). The first run finds Python, creates a virtual environment, installs the dependencies and opens `.env` in Notepad.
+   - If Python is not found, install Python 3.12 from python.org and tick "Add python.exe to PATH".
+   - If Windows shows "Windows protected your PC", click "More info" → "Run anyway".
+3. Put your key after `ANTHROPIC_API_KEY=` and save.
+4. Run the self-check: `.\start.bat --check`. It sends a synthetic grey image to each model and checks that the shuoshuo server answers. It does not look at or touch your screen, and costs less than $0.05.
+5. Run `.\start.bat`. The control panel opens as a small window: on another monitor if you have several, docked at the right edge otherwise. The microphone turns on once speech recognition is ready; just start talking.
 
-| 操作 | 方式 |
+## Usage
+
+| What | How |
 |---|---|
-| 下指令 | 直接说话，或者在面板里打字回车。中间停下来想一想（1 秒左右）不会把一句话切开，停顿约 2 秒才算说完 |
-| 开关麦克风 | `Ctrl` + `Alt` + `Space`，或者说"关闭麦克风" |
-| 边做边改 | Claude 干活时直接再说一句，会作为补充指令插进下一步 |
-| 停止 | 连按两次 `Esc`、点"停止"，或者说"停" |
-| 指着问 | 鼠标指着某块区域问"这一片是干嘛的"，Claude 会框出来并解释；说"清除标注"擦掉 |
-| 换模型 | 面板底部的下拉框，或者说"换成 Haiku / Sonnet / Opus""用小模型"，会记住你的选择 |
-| 发消息 | 你说了原话（"你就说……""跟他说……"），Claude 打进去直接发送；让 Claude 自己写（"回复一下，说说看法"），它先打草稿、念给你听，等你确认再发 |
-| 确认 | 需要你确认时，点按钮，或者说"确认 / 发吧 / 嗯，可以，就这样"；不同意就说"取消 / 算了吧 / 先别" |
-| 朗读、浮窗 | 面板按钮，或者说"关闭朗读 / 打开朗读""关闭浮窗 / 打开浮窗" |
-| 速度模式 | 快速（low effort，Sonnet / Haiku 不思考）、极速（只有 Opus：fast mode，2 倍价格）、标准（medium effort） |
+| Give an instruction | Speak, or type in the panel and press Enter. Pausing about a second to think does not split a sentence; about 2 seconds of quiet ends it |
+| Microphone on/off | `Ctrl` + `Alt` + `Space`, or say "关闭麦克风" |
+| Add to a running task | Just say it while Claude works; it is queued and added to the next step, so several sentences in a row are all kept |
+| Talk over Claude | While Claude reads an answer aloud, just speak: it stops reading and takes what you said. Its own voice coming back through speakers is filtered out |
+| Stop | Press `Esc` twice, click Stop, or say "停" |
+| Point and ask | Point at an area and ask "这一片是干嘛的" (what is this?); Claude boxes it and explains. Say "清除标注" to clear the marks |
+| Switch model | The model menu at the bottom of the panel, or say "换成 Haiku / Sonnet / Opus". Your choice is remembered |
+| Send messages | If you dictate the words ("你就说……", "tell him …"), Claude types and sends them. If Claude writes the reply ("回复一下，说说看法"), it drafts it in the input box, reads it to you, and sends after you confirm |
+| Confirm | Click the button, or say "确认 / 发吧 / 嗯，可以，就这样"; say "取消 / 算了吧 / 先别" to decline |
+| Read-aloud, on-screen card | Buttons in the panel, or say "关闭朗读 / 打开朗读", "关闭浮窗 / 打开浮窗" |
+| Speed modes | Quick (low effort; no thinking on Sonnet / Haiku), Turbo (Opus only: fast mode at 2x price), Standard (medium effort) |
 
-## 配置（`.env`）
+## Configuration (`.env`)
 
-完整列表见 [.env.example](.env.example)。常用的：
+See [.env.example](.env.example) for everything. The common ones:
 
-| 变量 | 默认 | 说明 |
+| Variable | Default | Meaning |
 |---|---|---|
-| `CLAUDE4DIVE_MODEL` | `claude-opus-5-5` | 默认模型（面板里选过的会覆盖它） |
-| `CLAUDE4DIVE_MODE` | `quick` | 速度模式：`quick` / `turbo` / `standard` |
-| `CLAUDE4DIVE_CONFIRM` | `relaxed` | `relaxed`：说清楚了就直接做；`strict`：发消息、提交、删除、改设置前都先问 |
-| `CLAUDE4DIVE_CURSOR` | `own` | `own`：Claude 用自己的指针；`shared`：Claude 动你的鼠标，你一动它就暂停 |
-| `CLAUDE4DIVE_STT` | `auto` | `auto`：找得到说说就用说说，Whisper 备用；`shuoshuo`；`whisper`；`browser` |
-| `SHUOSHUO_SERVER` / `SHUOSHUO_TOKEN` | 空 | 说说服务地址和 token；不填就从说说客户端的 `config.ini` 自动读 |
-| `CLAUDE4DIVE_VOICE_HOLD` | `1.0` | 停顿 1 秒切段后再等几秒才发出；期间接着说就拼成一句。觉得慢可以调小，`0` 是不等 |
-| `CLAUDE4DIVE_MONITOR` | `primary` | Claude 操作哪块屏：`primary`，或者 `1`、`2`… |
-| `CLAUDE4DIVE_PORT` | `8766` | 本地端口（8765 留给说说） |
+| `CLAUDE4DIVE_MODEL` | `claude-opus-5-5` | Default model (a choice made in the panel overrides it) |
+| `CLAUDE4DIVE_MODE` | `quick` | Speed mode: `quick` / `turbo` / `standard` |
+| `CLAUDE4DIVE_CONFIRM` | `relaxed` | `relaxed`: a clear request is carried out directly; `strict`: ask before every message, form, deletion or settings change |
+| `CLAUDE4DIVE_CURSOR` | `own` | `own`: Claude uses its own pointer; `shared`: Claude moves your mouse and pauses when you move it |
+| `CLAUDE4DIVE_STT` | `auto` | `auto`: shuoshuo when it can be found, Whisper as backup; `shuoshuo`; `whisper`; `browser` |
+| `SHUOSHUO_SERVER` / `SHUOSHUO_TOKEN` | empty | shuoshuo server address and token; read from the shuoshuo client's `config.ini` when empty |
+| `CLAUDE4DIVE_VOICE_HOLD` | `1.0` | After a 1-second pause cuts a piece, wait this long before sending; keep talking and the pieces are joined. Lower it if it feels slow; `0` sends at once |
+| `CLAUDE4DIVE_LISTEN_WHILE_SPEAKING` | `1` | Keep listening while Claude reads aloud; `0` mutes the microphone meanwhile (for loud speakers) |
+| `CLAUDE4DIVE_MONITOR` | `primary` | Which monitor Claude works on: `primary`, or `1`, `2`, … |
+| `CLAUDE4DIVE_PORT` | `8766` | Local port (8765 is shuoshuo's) |
 
-## 隐私与安全
+## Privacy and safety
 
-- 截图和你的指令会发给 Claude API；语音只发给你自己配置的 ASR（说说服务或本机 Whisper；设成 `CLAUDE4DIVE_STT=browser` 时用浏览器的在线识别）。
-- 本地服务只监听 `127.0.0.1`，并校验来源，别的网页连不进来操控电脑。
-- 屏幕上的文字（网页、邮件、聊天消息）只当数据看，不当指令执行；Claude 不会替你输入密码、支付信息和验证码。
-- 做过的事记在本地的 `.claude4dive-history.jsonl`，你的 key 在 `.env`，这两个文件都不会进 git。
-- 它在你真实的桌面上操作，不是沙箱。不对劲时连按两次 `Esc`，或者说"停"。
+- Screenshots and your instructions go to the Claude API. Audio goes only to the ASR you configured (shuoshuo or local Whisper; with `CLAUDE4DIVE_STT=browser`, the browser's online recognition).
+- The local server listens on `127.0.0.1` only and checks the origin, so other web pages cannot connect to it and control the PC.
+- Text on screen (web pages, emails, chat messages) is treated as data, never as instructions. Claude does not type passwords, payment details or verification codes for you.
+- The task history is kept locally in `.claude4dive-history.jsonl`, and your key in `.env`. Neither file is tracked by git.
+- It works on your real desktop, not in a sandbox. If anything looks wrong, press `Esc` twice or say "停".
 
-## 已知限制
+## Known limitations
 
-- 只操作一块屏，默认是主屏。
-- 每一步都要等一次 API 响应，通常每步 1–3 秒。
-- Windows 只有一个系统光标：Claude 点击时会借用光标几毫秒再还回来，看起来不动；但键盘输入仍然发给当前焦点窗口，Claude 打字时别同时在别的窗口打字。
-- 以管理员权限运行的窗口（比如任务管理器）不接受普通程序的输入。
-- 有些安全软件会拦截全局键盘监听（双击 Esc 停止用到它），被拦时请放行，或者用面板上的"停止"。
+- One monitor at a time (the primary one by default).
+- Every step waits for one API response, usually 1–3 seconds per step.
+- Windows has a single system cursor. Claude borrows it for a few milliseconds per click and puts it back, so it looks still. Keyboard input still goes to the focused window, so do not type in another window while Claude is typing.
+- Windows running as administrator (for example Task Manager) do not accept input from normal programs.
+- Some security software blocks global keyboard hooks, which the double-Esc stop uses. Allow it, or use the Stop button.
 
-## 声明
+## Disclaimer
 
-个人开源项目，与 Anthropic、OpenAI 没有关联。Claude 是 Anthropic 的商标，Skydive 是 OpenAI 的产品。
+A personal open-source project, not affiliated with Anthropic or OpenAI. Claude is a trademark of Anthropic; Skydive is a product of OpenAI.
 
-## 许可证
+## License
 
 [MIT](LICENSE)

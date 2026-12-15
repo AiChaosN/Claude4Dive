@@ -157,7 +157,7 @@ footer a{color:var(--grey)}
           <g class="e" data-k="shot-agent"><path d="M470 330V246H580" marker-end="url(#ah)"/><text class="zh" x="478" y="296">自动截图</text><text class="en" x="478" y="296">auto capture</text></g>
           <g class="e" data-k="agent-panel"><path d="M700 256V300H870V330" marker-end="url(#ah)"/><text class="zh" x="800" y="292" text-anchor="middle">回答</text><text class="en" x="800" y="292" text-anchor="middle">answer</text></g>
           <g class="e" data-k="agent-hud"><path d="M760 300V478H800" marker-end="url(#ah)"/><text class="zh" x="768" y="440">标注 · 指针</text><text class="en" x="768" y="440">marks · pointer</text></g>
-          <g class="e dash" data-k="mute"><path d="M940 358H952V24H250V60" marker-end="url(#ah)"/><text class="zh" x="600" y="18" text-anchor="middle">朗读时暂停收音</text><text class="en" x="600" y="18" text-anchor="middle">mic paused while speaking</text></g>
+          <g class="e dash" data-k="mute"><path d="M940 358H952V24H250V60" marker-end="url(#ah)"/><text class="zh" x="600" y="18" text-anchor="middle">朗读的内容：用来过滤回声</text><text class="en" x="600" y="18" text-anchor="middle">what is read aloud: to filter the echo</text></g>
 
           <g class="n" id="n-mic"><rect x="10" y="60" width="110" height="56"/><text class="zh" x="65" y="86" text-anchor="middle">麦克风</text><text class="en" x="65" y="86" text-anchor="middle">Mic</text><text class="sub" x="65" y="104" text-anchor="middle">sounddevice</text></g>
           <g class="n" id="n-vad"><rect x="180" y="60" width="140" height="56"/><text class="zh" x="250" y="86" text-anchor="middle">切句</text><text class="en" x="250" y="86" text-anchor="middle">Sentence cut</text><text class="sub zh" x="250" y="104" text-anchor="middle">音量 + 噪声底</text><text class="sub en" x="250" y="104" text-anchor="middle">level + noise floor</text></g>
@@ -171,7 +171,7 @@ footer a{color:var(--grey)}
           <g class="n" id="n-panel"><rect x="800" y="330" width="140" height="56"/><text class="zh" x="870" y="356" text-anchor="middle">面板 · 朗读</text><text class="en" x="870" y="356" text-anchor="middle">Panel · TTS</text><text class="sub zh" x="870" y="374" text-anchor="middle">浏览器语音</text><text class="sub en" x="870" y="374" text-anchor="middle">browser voice</text></g>
           <g class="n" id="n-hud"><rect x="800" y="450" width="140" height="56"/><text class="zh" x="870" y="476" text-anchor="middle">屏幕画布</text><text class="en" x="870" y="476" text-anchor="middle">Canvas</text><text class="sub zh" x="870" y="494" text-anchor="middle">Pillow · 不进截图</text><text class="sub en" x="870" y="494" text-anchor="middle">Pillow · not captured</text></g>
         </svg></div>
-        <figcaption><span class="zh">一句语音指令的完整路径。红色是当前这一步经过的部分；虚线表示朗读时让麦克风暂停收音，免得 Claude 听到自己的声音。</span><span class="en">The full path of one spoken instruction. Red marks the parts used in the current step; the dashed line pauses the microphone while an answer is read aloud, so Claude does not hear itself.</span></figcaption>
+        <figcaption><span class="zh">一句语音指令的完整路径。红色是当前这一步经过的部分；虚线表示把正在朗读的内容告诉切句，用来分辨 Claude 自己的回声和你的插话。</span><span class="en">The full path of one spoken instruction. Red marks the parts used in the current step; the dashed line tells the sentence cutter what is being read aloud, so Claude's own echo can be told apart from you talking over it.</span></figcaption>
       </figure>
 
       <section class="steps" aria-live="polite">
@@ -209,7 +209,7 @@ footer a{color:var(--grey)}
           <div><b>收音</b><span><code>sounddevice</code> 打开默认麦克风，16 kHz 单声道 float32，每 30 ms 一帧。设备不支持 16 kHz 时按原生采样率录，先用 127 阶窗函数低通滤掉 7.2 kHz 以上，再插值到 16 kHz。不先滤波的话，高频噪声会折叠进语音频段。</span></div>
           <div><b>噪声底</b><span>只在安静帧上更新：<code>noise = 0.97·noise + 0.03·rms</code>，限制在 0.0005–0.05 之间，适应风扇和空调声。</span></div>
           <div><b>开口</b><span>音量高于 <code>max(3.5×噪声底, 0.006)</code> 连续 120 ms 才算开始说话，键盘敲击这类短促声音不会触发。往前多带 300 ms，免得吞掉第一个字。</span></div>
-          <div><b>停顿</b><span>低于阈值的 70%（留一点回差，轻声的字不会把句子截断）连续 1 秒，先切下这一段，马上送去识别；有声部分不足 0.3 秒的丢掉，最长 30 秒强制切。</span></div>
+          <div><b>停顿</b><span>低于阈值的 70%（留一点回差，轻声的字不会把句子截断）连续 1 秒，先切下这一段，马上送去识别；有声部分不足 0.2 秒的丢掉（单字的“停”也能留下），最长 30 秒强制切。</span></div>
           <div><b>等你说完</b><span>识别出的文字先不发，再等 1 秒（<code>CLAUDE4DIVE_VOICE_HOLD</code>）。这期间你接着说，就和下一段拼成一句再发，所以想一想、停一下不会把一句话切成两半。“停”“确认”“取消”这类短命令不等，马上执行。</span></div>
           <div><b>识别</b><span>把这段话编成 16 kHz WAV，<code>POST /asr</code> 发给说说服务端（Qwen3-ASR-1.7B，带热词表、替换表和数字转换），和说说客户端用的是同一个服务，不在本机再加载一份模型。地址和 token 从说说客户端的 <code>config.ini</code> 自动读：先找正在运行的 <code>shuoshuo.exe</code>，再找并列的 <code>shuoshuo</code> 文件夹。启动时发半秒静音验证 token。</span></div>
           <div><b>备用</b><span>说说连不上、token 不对或中途没响应，就改用本机的 faster-whisper <code>large-v3-turbo</code>（CUDA float16，过滤“谢谢观看”这类噪声幻觉），同一句话不会丢；之后每 30 秒检查一次说说，恢复了就切回去。</span></div>
@@ -235,7 +235,7 @@ footer a{color:var(--grey)}
           <div><b>Capture</b><span><code>sounddevice</code> opens the default microphone at 16 kHz mono float32, in 30 ms frames. If the device cannot do 16 kHz, it records at its native rate, low-pass filters above 7.2 kHz with a 127-tap windowed sinc, then interpolates to 16 kHz. Without the filter, high-frequency noise folds back into the speech band.</span></div>
           <div><b>Noise floor</b><span>Updated on quiet frames only: <code>noise = 0.97·noise + 0.03·rms</code>, clamped to 0.0005–0.05, so it adapts to fans and air conditioning.</span></div>
           <div><b>Speech start</b><span>The level must stay above <code>max(3.5×noise, 0.006)</code> for 120 ms, so short clicks such as keystrokes do not count. 300 ms before the start is kept, so the first word is not clipped.</span></div>
-          <div><b>Pause</b><span>One second below 70% of the threshold (a little hysteresis, so a soft word does not cut the sentence) cuts the piece, which goes to recognition at once. Pieces with less than 0.3 s of voice are dropped; 30 s is the hard maximum.</span></div>
+          <div><b>Pause</b><span>One second below 70% of the threshold (a little hysteresis, so a soft word does not cut the sentence) cuts the piece, which goes to recognition at once. Pieces with less than 0.2 s of voice are dropped (a one-syllable “停” still counts); 30 s is the hard maximum.</span></div>
           <div><b>Wait for more</b><span>The recognized text is held one more second (<code>CLAUDE4DIVE_VOICE_HOLD</code>). If you keep talking, it is joined with the next piece and sent as one sentence, so pausing to think does not split what you say. Quick commands such as stop, confirm and cancel are not held.</span></div>
           <div><b>Recognize</b><span>The piece is encoded as a 16 kHz WAV and sent with <code>POST /asr</code> to the shuoshuo server (Qwen3-ASR-1.7B with hotwords, replacements and number normalization), the same server the shuoshuo client uses, so no second copy of the model is loaded. Address and token are read from the shuoshuo client's <code>config.ini</code>: first from a running <code>shuoshuo.exe</code>, then from a sibling <code>shuoshuo</code> folder. Half a second of silence checks the token at startup.</span></div>
           <div><b>Fallback</b><span>If shuoshuo cannot be reached, rejects the token or stops answering, local faster-whisper <code>large-v3-turbo</code> takes over (CUDA float16, with a filter for phrases hallucinated on noise), and the sentence is not lost. shuoshuo is re-checked every 30 seconds and used again once it is back.</span></div>
@@ -260,27 +260,29 @@ footer a{color:var(--grey)}
 
 <section class="band" id="tts">
   <div class="wrap sec">
-    <aside><span class="big">TTS</span><span class="zh">朗读留在面板里做，因为 Edge 的“晓晓”神经语音比 Windows 自带的语音自然得多。以后也可以换成本地部署的 TTS 模型。代码在 <code>static/app.js</code>。</span><span class="en">Reading aloud stays in the panel, because Edge's neural voices sound far more natural than the built-in Windows ones. A locally hosted TTS model can replace it later. Code: <code>static/app.js</code>.</span></aside>
+    <aside><span class="big">TTS</span><span class="zh">朗读留在面板里做，因为 Edge 的“晓晓”神经语音比 Windows 自带的语音自然得多。以后也可以换成本地部署的 TTS 模型。代码在 <code>static/app.js</code> 和 <code>voice.py</code>。</span><span class="en">Reading aloud stays in the panel, because Edge's neural voices sound far more natural than the built-in Windows ones. A locally hosted TTS model can replace it later. Code: <code>static/app.js</code>.</span></aside>
     <div>
       <div class="zh">
-        <h2>浏览器朗读，服务端管静音</h2>
+        <h2>浏览器朗读，边读边听</h2>
         <ul class="tight">
           <li>Claude 给出最终回答后，面板用 <code>speechSynthesis</code> 朗读，优先选 Xiaoxiao，其次任何 Natural / Online 中文语音，语速 1.1。</li>
-          <li>开始朗读前，面板通知服务端暂停收音。服务端按字数估一个上限：<code>1.5 + 字数 / 3.5</code> 秒，最多 45 秒，到点自动恢复，不会因为浏览器没报“读完了”而永远静音。</li>
-          <li>读完再等 0.35 秒才重新收音，避开房间里的回声尾巴。</li>
+          <li>朗读时麦克风照常收音，你连着说的话不会丢。开始朗读时，面板把要读的文字发给服务端。朗读期间开始的一段话，如果和读的内容大部分重合（按两字片段比对，至少 60%），就当成从音箱漏回来的回声丢掉；两三个字的短句只有在回答本身也很短时才算回声，所以确认提示还没读完你就说“确认”也算数。</li>
+          <li>不是回声，就是你在插话：服务端让面板立刻停止朗读，你的话照常交给 Claude。</li>
+          <li>外放声音很大、过滤不干净时，设 <code>CLAUDE4DIVE_LISTEN_WHILE_SPEAKING=0</code> 改回朗读时静音：按字数估一个上限 <code>1.5 + 字数 / 3.5</code> 秒（最多 45 秒），读完再等 0.35 秒恢复收音。</li>
           <li>朗读开关由服务端统一管理，面板按钮和语音“关闭朗读”改的是同一个状态。Edge 用 <code>--autoplay-policy=no-user-gesture-required</code> 启动，面板从没被点过也能出声。</li>
         </ul>
-        <p>早期版本有个 bug：第二句话说了没反应。原因是 Chromium 可能把正在朗读的语音对象当垃圾回收掉，于是“读完了”的事件永远不来，识别一直卡在静音状态。现在面板会一直持有这个对象，再加一个每 0.4 秒的检查兜底。</p>
+        <p>为什么不再静音：早期版本朗读时一律静音，还出过“第二句话没反应”的 bug（Chromium 可能把正在朗读的语音对象当垃圾回收掉，“读完了”的事件永远不来，麦克风一直静音）。更大的问题是，连着说好几句时，哪怕 Claude 只读一句“好了”，也会吞掉约 2 秒的话。</p>
       </div>
       <div class="en">
-        <h2>The browser speaks, the server handles muting</h2>
+        <h2>The browser speaks, and keeps listening</h2>
         <ul class="tight">
           <li>When Claude gives its final answer, the panel reads it with <code>speechSynthesis</code>, preferring Xiaoxiao, then any Natural / Online Chinese voice, at rate 1.1.</li>
-          <li>Before speaking, the panel tells the server to pause listening. The server sets a ceiling from the length, <code>1.5 + characters / 3.5</code> seconds and at most 45, and resumes on its own, so a missing "finished" event can never leave the microphone muted.</li>
-          <li>Listening resumes 0.35 s after speech ends, to skip the room's echo tail.</li>
+          <li>The microphone stays on while it reads, so sentences you say in a row are not lost. When reading starts, the panel sends the text to the server. A piece that begins during reading and mostly matches that text (at least 60% of its two-character chunks) is taken as Claude's own voice leaking back through speakers and dropped. Two- or three-character pieces count as echo only when the answer itself is that short, so saying “确认” (confirm) before the confirmation prompt finishes still works.</li>
+          <li>Anything else is you talking over Claude: the server tells the panel to stop reading at once, and what you said goes to Claude as usual.</li>
+          <li>If loud speakers defeat the filter, <code>CLAUDE4DIVE_LISTEN_WHILE_SPEAKING=0</code> brings back muting while it reads: a ceiling of <code>1.5 + characters / 3.5</code> seconds (at most 45), and listening resumes 0.35 s after it ends.</li>
           <li>The read-aloud switch lives on the server, so the panel button and the spoken command change the same state. Edge starts with <code>--autoplay-policy=no-user-gesture-required</code>, so the panel can speak before you ever click it.</li>
         </ul>
-        <p>An early version had a bug where the second sentence got no response. Chromium can garbage-collect an utterance object while it is still speaking, so the "finished" event never arrives and recognition stays muted. The panel now keeps a reference to the object, with a check every 0.4 s as a safety net.</p>
+        <p>Why it no longer mutes: early versions muted the microphone while reading, which once caused a "second sentence gets no response" bug (Chromium can garbage-collect an utterance mid-speech, so the "finished" event never arrives and the microphone stays muted). The bigger problem: when you say several sentences in a row, even a two-word "done" read aloud swallowed about two seconds of what you said.</p>
       </div>
     </div>
   </div>
@@ -573,8 +575,8 @@ footer a{color:var(--grey)}
       d: { zh: "每批动作后等 0.4 秒截新图，直接放进结果里发回去，一直循环到 Claude 不再调用工具。截图里不会出现浮窗。",
            en: "0.4 s after each batch a new screenshot is returned with the results, and the loop repeats until Claude stops calling tools. The on-screen overlays never appear in these screenshots." } },
     { t: { zh: "回答、朗读、浮窗", en: "Answer, speak, show" }, n: ["agent", "panel", "hud", "vad"], e: ["agent-panel", "agent-hud", "mute"],
-      d: { zh: "下命令只回一句“好了”，问问题才展开回答。框选和说明画在屏幕画布上，回答显示在浮窗里并读出来；朗读期间麦克风暂停收音。这次任务记进本地日志。",
-           en: "A command gets a short \"done\"; a question gets a real answer. Boxes and notes are drawn on the screen canvas, the answer appears in the on-screen card and is read aloud, and the microphone pauses meanwhile. The task is added to the local log." } },
+      d: { zh: "下命令只回一句“好了”，问问题才展开回答。框选和说明画在屏幕画布上，回答显示在浮窗里并读出来；朗读时照常收音，自己的回声会被过滤，你一插话它就停下。这次任务记进本地日志。",
+           en: "A command gets a short \"done\"; a question gets a real answer. Boxes and notes are drawn on the screen canvas, the answer appears in the on-screen card and is read aloud; listening goes on, its own echo is filtered out, and talking over it stops it. The task is added to the local log." } },
   ];
   const files = [
     ["start.bat", { zh: "找 Python、建虚拟环境、按需补装依赖、检查 key，然后启动；加 --check 只做自检", en: "Finds Python, creates the virtual environment, installs dependencies when needed, checks the key, then starts; with --check it only runs the self-check" }],
