@@ -17,7 +17,8 @@ On 2026/12/15 OpenAI released Skydive, which lets ChatGPT operate your computer 
 - **Point and ask**: your mouse position is sent along, so "this" and "here" mean what you are pointing at.
 - **Local speech recognition**: always listening, even with the panel minimized; you can talk to Claude while it is working.
 - **Model switching**: Opus 5.5 / Sonnet 5.5 / Haiku 5.5. Say "换成 Haiku" (switch to Haiku) for simple tasks that should be fast and cheap.
-- **Does more, says less**: commands are carried out with a short "done"; questions get a proper answer.
+- **Does more, says less**: commands are carried out silently and end with a short "done"; questions get a proper answer.
+- **Subtitles**: what you said, Claude's progress and its answer appear at the bottom centre of the screen in a framed box, like film subtitles.
 - **Sensible confirmations**: a clear request is carried out directly. It asks first when money is involved, when something is deleted permanently, for account and security settings, or when Claude wrote the content itself (for example a reply on your behalf).
 - **Remembers what it did**: after a restart or a new conversation, "cancel the meeting you booked earlier" still finds the right one.
 
@@ -79,6 +80,7 @@ See [.env.example](.env.example) for everything. The common ones:
 | `CLAUDE4DIVE_STT` | `auto` | `auto`: shuoshuo when it can be found, Whisper as backup; `shuoshuo`; `whisper`; `browser` |
 | `SHUOSHUO_SERVER` / `SHUOSHUO_TOKEN` | empty | shuoshuo server address and token; read from the shuoshuo client's `config.ini` when empty |
 | `CLAUDE4DIVE_VOICE_HOLD` | `1.0` | After a 1-second pause cuts a piece, wait this long before sending; keep talking and the pieces are joined. Lower it if it feels slow; `0` sends at once |
+| `CLAUDE4DIVE_HUD_POS` | `bottom-center` | Where the subtitles go: `bottom-center` or `top-center`; a corner (`bottom-right`, `top-left`, …) gives the older small card |
 | `CLAUDE4DIVE_LISTEN_WHILE_SPEAKING` | `1` | Keep listening while Claude reads aloud; `0` mutes the microphone meanwhile (for loud speakers) |
 | `CLAUDE4DIVE_MONITOR` | `primary` | Which monitor Claude works on: `primary`, or `1`, `2`, … |
 | `CLAUDE4DIVE_PORT` | `8766` | Local port (8765 is shuoshuo's) |

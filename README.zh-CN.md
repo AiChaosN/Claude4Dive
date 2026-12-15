@@ -17,7 +17,8 @@
 - **指着问**：你的鼠标位置会告诉 Claude，"这个""这一片"能对上。
 - **本地语音识别**：一直在听，面板最小化也能用；Claude 干活时可以插话补充。
 - **换模型**：Opus 5.5 / Sonnet 5.5 / Haiku 5.5，说"换成 Haiku"就行，简单任务更快更便宜。
-- **少说多做**：下命令时只做不说，做完一句"好了"；问问题时才认真回答。
+- **少说多做**：下命令时只做不说，过程中不解说，做完一句"好了"；问问题时才认真回答。
+- **字幕**：你说的话、Claude 的进度和回答，显示在屏幕中间下方的字幕框里，带边框，深浅背景上都看得清。
 - **分寸**：你说清楚了就直接做；涉及花钱、永久删除、账号安全，或者内容是 Claude 自己写的（比如替你回消息），会先问你。
 - **记得做过的事**：重启或开新对话后，"取消之前订的会议"也能对上是哪一个。
 
@@ -77,6 +78,7 @@
 | `CLAUDE4DIVE_STT` | `auto` | `auto`：找得到说说就用说说，Whisper 备用；`shuoshuo`；`whisper`；`browser` |
 | `SHUOSHUO_SERVER` / `SHUOSHUO_TOKEN` | 空 | 说说服务地址和 token；不填就从说说客户端的 `config.ini` 自动读 |
 | `CLAUDE4DIVE_VOICE_HOLD` | `1.0` | 停顿 1 秒切段后再等几秒才发出；期间接着说就拼成一句。觉得慢可以调小，`0` 是不等 |
+| `CLAUDE4DIVE_HUD_POS` | `bottom-center` | 字幕位置：`bottom-center` 或 `top-center`；填角落（`bottom-right`、`top-left` 等）就是旧的小卡片 |
 | `CLAUDE4DIVE_LISTEN_WHILE_SPEAKING` | `1` | Claude 朗读时照常收音；`0` 是朗读时静音（外放声音很大时用） |
 | `CLAUDE4DIVE_MONITOR` | `primary` | Claude 操作哪块屏：`primary`，或者 `1`、`2`… |
 | `CLAUDE4DIVE_PORT` | `8766` | 本地端口（8765 留给说说） |

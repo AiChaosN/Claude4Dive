@@ -300,7 +300,8 @@ def _rounded_mask(w: int, h: int, r: float, ss: int = 3) -> Image.Image:
     return m.resize((w, h), Image.Resampling.LANCZOS)
 
 
-def _shadowed(w: int, h: int, r: float, s: float, fill=CARD_BG, border=(255, 255, 255, 28)) -> tuple[Image.Image, int]:
+def _shadowed(w: int, h: int, r: float, s: float, fill=CARD_BG, border=(255, 255, 255, 28),
+              border_w: float = 1.0) -> tuple[Image.Image, int]:
     """A card background with a soft drop shadow. Returns (image, margin around the card)."""
     m = round(16 * s)
     img = Image.new("RGBA", (w + 2 * m, h + 2 * m), (0, 0, 0, 0))
@@ -314,7 +315,7 @@ def _shadowed(w: int, h: int, r: float, s: float, fill=CARD_BG, border=(255, 255
     if border:
         edge = Image.new("L", (w * 3, h * 3), 0)
         ImageDraw.Draw(edge).rounded_rectangle((0, 0, w * 3 - 1, h * 3 - 1), radius=r * 3, outline=255,
-                                               width=max(3, round(3 * s)))
+                                               width=max(3, round(3 * s * border_w)))
         edge = edge.resize((w, h), Image.Resampling.LANCZOS)
         line = Image.new("RGBA", (w, h), border[:3] + (0,))
         line.putalpha(Image.eval(edge, lambda v: v * border[3] // 255))
@@ -343,10 +344,53 @@ def _ease_out(t: float) -> float:
     return 1 - (1 - min(1.0, max(0.0, t))) ** 3
 
 
+# ----------------------------------------------------------------- subtitles
+SUBTITLE_SPOTS = ("bottom-center", "top-center")
+SUBTITLE_BG = (14, 14, 13, 250)
+
+
+def subtitle_image(v: dict, s: float, screen_w: int) -> tuple[Image.Image, int, int, int]:
+    """Claude's line as a subtitle: centred text in a dark box with a coloured frame.
+
+    Returns (image, shadow margin, box width, box height)."""
+    tone = TONES.get(v.get("tone", "idle"), TONES["idle"])
+    pad_x, pad_y = round(28 * s), round(14 * s)
+    max_inner = min(round(980 * s), int(screen_w * 0.62)) - 2 * pad_x
+    rows: list[tuple[str, ImageFont.FreeTypeFont, tuple, int]] = []
+    status = v.get("status", "")
+    if status:
+        rows.append((status, _font(13 * s, bold=True), tone + (255,), 0))
+    if v.get("heard"):
+        f = _font(15 * s)
+        rows += [(l, f, MUTED, round(6 * s) if i == 0 else 0)
+                 for i, l in enumerate(_wrap(v["heard"], f, max_inner, max_lines=2))]
+    if v.get("body"):
+        f = _font(22 * s, bold=v.get("kind") == "confirm")
+        color = TONES["error"] + (255,) if v.get("kind") == "error" else TEXT
+        rows += [(l, f, color, round(8 * s) if i == 0 else 0)
+                 for i, l in enumerate(_wrap(v["body"], f, max_inner, max_lines=6))]
+    if v.get("hint"):
+        f = _font(13.5 * s)
+        rows += [(l, f, MUTED, round(8 * s) if i == 0 else 0) for i, l in enumerate(_wrap(v["hint"], f, max_inner))]
+    widths = [math.ceil(f.getlength(text)) for text, f, _, _ in rows] or [0]
+    heights = [gap + round(sum(f.getmetrics()) * 1.3) for _, f, _, gap in rows]
+    w = max(widths) + 2 * pad_x
+    if v.get("body"):
+        w = max(w, round(360 * s))  # an answer gets a box of some presence, even when it is short
+    h = sum(heights) + 2 * pad_y
+    img, m = _shadowed(w, h, round(12 * s), s, fill=SUBTITLE_BG, border=tone + (235,), border_w=2.2)
+    d = ImageDraw.Draw(img)
+    y = m + pad_y
+    for (text, f, color, gap), tw, hgt in zip(rows, widths, heights):
+        d.text((m + (w - tw) // 2, y + gap), text, font=f, fill=color)
+        y += hgt
+    return img, m, w, h
+
+
 # ----------------------------------------------------------------- overlay
 class Overlay:
     def __init__(self, left: int, top: int, width: int, height: int, hud: bool = True,
-                 hud_pos: str = "bottom-right"):
+                 hud_pos: str = "bottom-center"):
         self.left, self.top, self.width, self.height = left, top, width, height
         self.hud_enabled = hud
         self.hud_pos = hud_pos
@@ -793,6 +837,12 @@ class Overlay:
         if not (v.get("visible") and self.hud_enabled):
             self.card.hide()
             return
+        if self.hud_pos in SUBTITLE_SPOTS:
+            l, t, r, b = self.work
+            img, m, w, h = subtitle_image(v, self.s, r - l)
+            x, y = self._card_position(w, h)
+            self.card.show(img, x - m, y - m)
+            return
         s = self.s
         width = round(400 * s)
         pad_x, pad_y = round(16 * s), round(12 * s)
@@ -828,16 +878,19 @@ class Overlay:
         self.card.show(img, x - m, y - m)
 
     def _card_position(self, w: int, h: int) -> tuple[int, int]:
-        """The preferred corner, unless that covers Claude's drawings or pointer."""
+        """The preferred spot, unless that covers Claude's drawings or pointer."""
         l, t, r, b = self.work
         gap = round(16 * self.s)
+        sub = round(56 * self.s)  # subtitles sit a little above the bottom edge, like film subtitles
         spots = {
+            "bottom-center": ((l + r - w) // 2, b - h - sub), "top-center": ((l + r - w) // 2, t + sub),
             "bottom-right": (r - w - gap, b - h - gap), "bottom-left": (l + gap, b - h - gap),
             "top-right": (r - w - gap, t + gap), "top-left": (l + gap, t + gap),
-            "bottom-center": ((l + r - w) // 2, b - h - gap),
         }
-        order = [self.hud_pos if self.hud_pos in spots else "bottom-right"]
-        order += [k for k in ("bottom-right", "bottom-left", "top-right", "top-left", "bottom-center") if k not in order]
+        first = self.hud_pos if self.hud_pos in spots else "bottom-center"
+        fallback = (("bottom-center", "top-center") if first in SUBTITLE_SPOTS
+                    else ("bottom-right", "bottom-left", "top-right", "top-left"))
+        order = [first] + [k for k in fallback if k != first]
         avoid = list(self.ann_rects)
         if self.ptr is not None and self.active:
             px, py = self.ptr_to or self.ptr

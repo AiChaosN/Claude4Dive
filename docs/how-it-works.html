@@ -323,7 +323,7 @@ footer a{color:var(--grey)}
         <h3>几处为速度和稳定做的设计</h3>
         <ul class="tight">
           <li><b>自动截图</b>：每批动作执行完等 0.4 秒，截一张新图塞进最后一个动作的结果里，Claude 不用再专门调用一次 screenshot，每一步省一次往返。</li>
-          <li><b>少说话</b>：系统提示把指令分成两类。下命令时只做不说，做完一句“好了”；问问题时认真回答，可以给出自己的看法，涉及屏幕上的东西就先用 <code>annotate</code> 框出来。浮窗只显示“第 3 步 · 输入‘…’”这样的进度。</li>
+          <li><b>少说话</b>：系统提示把指令分成两类。下命令时只做不说，动作之间也不解说，做完一句“好了”，也不介绍打开的页面（每多一个字都要多生成、多朗读，下一条命令就要多等）；问问题时认真回答，可以给出自己的看法，涉及屏幕上的东西就先用 <code>annotate</code> 框出来。字幕只显示“第 3 步 · 输入‘…’”这样的进度。</li>
           <li><b>上下文</b>：旧截图由服务端的 context editing 清掉，客户端从不改历史，这样不会破坏 preserved thinking；系统提示和工具定义走 prompt caching。跨对话的记忆见<a href="#memory">记忆与确认</a>。</li>
           <li><b>语言</b>：用户说中文时，每条新指令都附一句“请用中文回复”，小模型不会中途切成英文。</li>
           <li><b>打断</b>：停下或接管时，还没执行的动作会补上“未执行”的结果先存着，下一句话或“继续”时一起发回去，对话不会断。</li>
@@ -335,7 +335,7 @@ footer a{color:var(--grey)}
         <h3>Choices made for speed and robustness</h3>
         <ul class="tight">
           <li><b>Automatic screenshots</b>: 0.4 s after each batch, a fresh screenshot is attached to the last action's result, so Claude never spends a turn asking for one.</li>
-          <li><b>Says little</b>: the system prompt separates commands from questions. A command is carried out with a short "done"; a question gets a real answer, with Claude's own view, and anything on screen is marked with <code>annotate</code> first. The on-screen card only shows progress such as "step 3 · typing '…'".</li>
+          <li><b>Says little</b>: the system prompt separates commands from questions. A command is carried out without narrating the steps or describing the page it opened, and ends with a short "done" (every extra word is generated and read aloud, so the next command waits longer); a question gets a real answer, with Claude's own view, and anything on screen is marked with <code>annotate</code> first. The subtitles only show progress such as "step 3 · typing '…'".</li>
           <li><b>Context</b>: old screenshots are cleared by server-side context editing and the client never rewrites history, so preserved thinking stays valid; the system prompt and tools are prompt-cached. Memory across conversations is covered under <a href="#memory">Memory</a>.</li>
           <li><b>Language</b>: when you speak Chinese, each new instruction carries a short "reply in Chinese" note, so smaller models do not drift into English.</li>
           <li><b>Interruptions</b>: when you stop or take over, actions not yet run get a "not executed" result that is held and sent with your next sentence or "continue", so the conversation stays valid.</li>
@@ -406,7 +406,7 @@ footer a{color:var(--grey)}
         <div class="flow">
           <div><b>底层：标注</b><span>Claude 工作时的橙色边框，以及它用 <code>annotate</code> 画的框、点和说明卡片。说明卡片会自动摆在所指区域的右、左、下、上，选第一个不挡东西的位置，并用一条引线连过去；可选“聚光灯”把其余区域压暗。只在内容变化时重画，4K 整屏一次约 80 ms。</span></div>
           <div><b>中层：指针</b><span>Claude 的橙色箭头，带着“Claude · 点击”这样的标签。每次动作前用 0.14 秒滑到目标，再在点击处放一圈波纹。这一层窗口只有指针那么大，60 帧动画每帧约 2 ms。</span></div>
-          <div><b>顶层：浮窗</b><span>状态、你说的话、回答和确认提示。默认在右下角；如果会挡住标注或 Claude 的指针，就换到另一个角。</span></div>
+          <div><b>顶层：字幕</b><span>状态、你说的话、回答和确认提示，像字幕一样居中显示在屏幕下方，深色底加一圈彩色边框（橙色在做事、绿色完成、黄色等确认），浅色和深色页面上都看得清。如果会挡住标注或 Claude 的指针，就移到屏幕上方。</span></div>
         </div>
         <ul class="tight">
           <li><b>不抢焦点、能穿透</b>：窗口用 <code>WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW</code>，命中测试返回 <code>HTTRANSPARENT</code>，鼠标点击直接落到下面的程序，键盘焦点也不会被抢走。</li>
@@ -421,7 +421,7 @@ footer a{color:var(--grey)}
         <div class="flow">
           <div><b>Bottom: marks</b><span>The orange frame shown while Claude works, plus the boxes, dots and note cards Claude draws with <code>annotate</code>. A note is placed right, left, below or above its target, whichever is first to cover nothing, with a leader line; an optional spotlight dims everything else. It is redrawn only when the content changes, about 80 ms for a full 4K frame.</span></div>
           <div><b>Middle: pointer</b><span>Claude's orange arrow with a label such as "Claude · click". Before each action it glides to the target in 0.14 s and leaves a ripple where it clicks. This window is only as big as the pointer, about 2 ms per frame at 60 fps.</span></div>
-          <div><b>Top: card</b><span>Status, what you said, the answer and confirmation prompts. Bottom right by default; it moves to another corner when it would cover a mark or Claude's pointer.</span></div>
+          <div><b>Top: subtitles</b><span>Status, what you said, the answer and confirmation prompts, centred near the bottom of the screen like film subtitles: a dark box with a coloured frame (orange while working, green when done, amber when it needs you), readable on light and dark pages alike. It moves to the top when it would cover a mark or Claude's pointer.</span></div>
         </div>
         <ul class="tight">
           <li><b>No focus, click-through</b>: the windows use <code>WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW</code> and hit-test as <code>HTTRANSPARENT</code>, so clicks go to the app underneath and keyboard focus is never taken.</li>

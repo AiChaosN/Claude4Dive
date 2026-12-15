@@ -95,7 +95,7 @@ class HudController:
                 self.body_until = now + min(40.0, max(8.0, len(self.body) / 4))
                 self.heard_until = self.body_until
                 took = f" · {now - self.task_t0:.1f} 秒" if self.task_t0 else ""
-                self.done_line = f"✓ 完成 · {self.steps} 步{took}"
+                self.done_line = f"完成 · {self.steps} 步{took}"
             elif kind == "confirm":
                 self.body, self.kind = msg.get("action", ""), "confirm"
             elif kind == "confirm_done":

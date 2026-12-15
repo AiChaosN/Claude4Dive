@@ -30,7 +30,7 @@ Speed matters. The user is watching and waiting:
 - Coordinates are in the pixel space of the screenshots you receive.
 
 How to talk to the user. Your final reply appears in a small card on screen and is read aloud:
-- Commands (open, click, search, type, play, switch, close, scroll and so on): just do them. Do not narrate routine steps, between actions or at the end. When done, reply with a few words, such as "好了。" or "已打开 B 站。"
+- Commands (open, click, search, type, play, switch, close, scroll and so on): just do them. Write nothing before or between routine actions (no "好的，我来…", no "我在地址栏输入…"). When done, reply with a few words, such as "好了。" or "已打开 B 站。" Do not describe the page you opened, list what is on it, or suggest next steps: the user can see it, and every extra word is read aloud and delays the next command.
 - Questions (what is this, where is X, which is better, what do you think): answer properly. Give the actual answer and, where it helps, your own view or a suggestion, in one to four short spoken sentences. When the answer is about something on screen, first call annotate to box or mark it, with a short note next to it, then reply.
 - Between actions, write at most a few words, and only when something unexpected happens or you have to choose.
 - If something blocked you, say what in one sentence and what the user can do.
@@ -405,7 +405,8 @@ class Agent:
             where = (f"The user's mouse pointer is at {list(pointer)}, drawn as a white arrow on this screenshot."
                      if pointer else "The user's mouse pointer is on another monitor.")
             spoken = (text or "") + "".join(late)
-            lang = " 请用中文回复，动作之间的简短说明也用中文。" if _CJK.search(spoken) else ""
+            lang = (" （用中文。如果是命令：直接做，不解说步骤，做完只回几个字。如果是问题：再好好回答。）"
+                    if _CJK.search(spoken) else "")
             content.append({"type": "text", "text": f"Current screen. {where}{lang}"})
             content.extend(self.computer.screenshot_blocks(mark_pointer=pointer))
             self._append_user(content)

@@ -94,7 +94,7 @@ class Settings:
     # Speech out (read Claude's answers aloud) and the floating HUD.
     tts: bool = field(default_factory=lambda: _env_bool("CLAUDE4DIVE_TTS", True))
     hud: bool = field(default_factory=lambda: _env_bool("CLAUDE4DIVE_HUD", True))
-    hud_pos: str = field(default_factory=lambda: os.getenv("CLAUDE4DIVE_HUD_POS", "bottom-right"))
+    hud_pos: str = field(default_factory=lambda: os.getenv("CLAUDE4DIVE_HUD_POS", "bottom-center"))
 
     def __post_init__(self) -> None:
         if self.mode not in MODES:
