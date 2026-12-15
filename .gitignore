@@ -1,0 +1,15 @@
+# secrets and machine-local state
+.env
+.claude4dive-state.json
+.claude4dive-history.jsonl
+.panel-profile/
+
+# environments, models, caches
+.venv/
+.models/
+__pycache__/
+*.pyc
+
+# local helper scripts and build outputs
+sync_to_windows.sh
+*.zip

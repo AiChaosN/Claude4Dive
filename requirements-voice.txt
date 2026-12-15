@@ -1,0 +1,5 @@
+# Local speech recognition (Whisper on the GPU). About 2 GB the first time.
+faster-whisper>=1.1
+sounddevice>=0.4.6
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*

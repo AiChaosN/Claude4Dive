@@ -1,0 +1,7 @@
+anthropic>=2.21
+fastapi>=0.110
+uvicorn[standard]>=0.30
+mss>=9.0
+pillow>=10.1
+pynput>=1.7.7
+python-dotenv>=1.0

@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude4Dive 实现原理 · How it works</title>
+<meta name="claude:search" content="Claude4Dive 实现原理 / How Claude4Dive works：一个用语音指挥 Claude 操作 Windows 电脑的开源原型（类似 OpenAI Skydive）。中英双语，可逐步点亮的架构图，讲解本地语音识别（说说 Qwen3-ASR / faster-whisper）、朗读、Claude computer use 循环、Claude 自己的指针、屏幕画布标注、任务记忆与确认策略。Bilingual explainer of a voice-driven Claude computer-use agent for Windows.">
+<script>
+(() => {
+  let lang = "";
+  try { lang = new URLSearchParams(location.search).get("lang") || localStorage.getItem("c4d-lang") || ""; } catch (_) {}
+  if (lang !== "zh" && lang !== "en") lang = /^zh\b/i.test(navigator.language || "") ? "zh" : "en";
+  document.documentElement.dataset.lang = lang;
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+})();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&family=Noto+Sans+SC:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e0e0e);--ink:light-dark(#111111,#f1f1f1);--grey:light-dark(#6b6b6b,#9a9a9a);--line:light-dark(#d9d9d9,#2c2c2c);--red:light-dark(#e4002b,#ff3352);--soft:light-dark(#f4f4f4,#171717)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root[data-lang=zh] .en,:root[data-lang=en] .zh{display:none !important}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 Archivo,"Noto Sans SC","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{font-family:Archivo,"Noto Sans SC",sans-serif;font-stretch:112%;font-weight:800;line-height:1.05;margin:0}
+h1{font-size:clamp(34px,5vw,52px);letter-spacing:-.01em}
+h2{font-size:clamp(26px,3.2vw,36px);margin-bottom:18px}
+h3{font-size:19px;margin:26px 0 8px}
+p{margin:0 0 12px;max-width:70ch}
+a{color:var(--red)}
+code{font:14px/1.5 "Cascadia Mono",Consolas,ui-monospace,monospace;overflow-wrap:anywhere;background:var(--soft);padding:1px 5px;border-radius:4px}
+pre,.scroll{overflow-x:auto}.scroll a{flex:none}
+header.top{border-top:10px solid var(--ink)}
+.titlebar{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.meta{display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:15px}
+.meta a{color:var(--ink)}
+.lede{font-size:clamp(17px,1.6vw,19px);color:var(--grey);margin-top:14px;max-width:66ch}
+nav.scroll{display:flex;gap:6px 22px;white-space:nowrap;padding:14px 0 0;font-size:15px}
+nav.scroll a{color:var(--ink);text-decoration:none;border-bottom:2px solid transparent;padding-bottom:2px}
+nav.scroll a:hover,nav.scroll a:focus-visible{border-color:var(--red);outline:none}
+
+.hero{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:clamp(18px,3vw,40px);align-items:start;margin-top:26px}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}}
+figure{margin:0}
+.diagram{border-top:3px solid var(--ink);padding-top:10px}
+.diagram svg{width:100%;height:auto;display:block;color:var(--ink)}
+@media(max-width:700px){.diagram svg{min-width:640px}}
+figcaption{font-size:14px;color:var(--grey);margin-top:8px}
+.n rect{fill:var(--bg);stroke:currentColor;stroke-width:1.6}
+.n text{fill:currentColor;font:600 17px Archivo,"Noto Sans SC",sans-serif}
+.n text.sub{fill:var(--grey);font:400 13px Archivo,"Noto Sans SC",sans-serif}
+.e path{fill:none;stroke:currentColor;stroke-width:1.6}
+.e text{fill:var(--grey);font:400 13px Archivo,"Noto Sans SC",sans-serif}
+.e.dash path{stroke-dasharray:5 5}
+svg.dim .n,svg.dim .e{opacity:.28;transition:opacity .25s}
+svg.dim .on{opacity:1}
+svg .n.on rect{stroke:var(--red);stroke-width:2.6}
+svg .n.on text:not(.sub){fill:var(--red)}
+svg .e.on path{stroke:var(--red);stroke-width:2.4;marker-end:url(#ahr)}
+svg .red{fill:var(--red)}
+svg .e.on text{fill:var(--red)}
+@media(prefers-reduced-motion:reduce){svg.dim .n,svg.dim .e{transition:none}}
+
+.steps{border-top:3px solid var(--red);padding-top:10px}
+.steps .count{font:800 64px/1 Archivo,sans-serif;font-stretch:112%;color:var(--red)}
+.steps .count small{font-size:20px;color:var(--grey);font-weight:600}
+.steps h3{margin-top:10px;font-size:22px}
+.steps p{min-height:9em}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+button{font:600 15px Archivo,"Noto Sans SC",sans-serif;min-height:44px;padding:0 16px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{background:var(--ink);color:var(--bg)}
+button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+button:disabled{opacity:.35;cursor:default;background:var(--bg);color:var(--ink)}
+.dots{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.dots button{min-height:44px;min-width:44px;padding:0 10px;font-size:14px;border-width:1px;border-color:var(--line)}
+.dots button[aria-current=true]{border-color:var(--red);color:var(--red)}
+
+.figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;border-top:3px solid var(--ink)}
+@media(max-width:820px){.figs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.fig{padding:18px 18px 6px 0;border-bottom:1px solid var(--line)}
+.fig b{display:block;font:800 clamp(28px,3.3vw,44px)/1 Archivo,sans-serif;white-space:nowrap}
+.fig:first-child b{color:var(--red)}
+.fig span{display:block;color:var(--grey);font-size:14px;margin-top:8px;max-width:30ch}
+
+.sec{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.2fr);gap:clamp(16px,3vw,48px);border-top:3px solid var(--ink);padding-top:18px}
+@media(max-width:820px){.sec{grid-template-columns:minmax(0,1fr)}}
+.sec aside{color:var(--grey);font-size:15px}
+.sec aside .big{display:block;font:800 clamp(40px,5vw,64px)/1 Archivo,sans-serif;font-stretch:112%;color:var(--ink);margin-bottom:8px}
+ul.tight{margin:0 0 12px;padding-left:20px;max-width:72ch}
+ul.tight li{margin:4px 0}
+.flow{display:flex;flex-direction:column;gap:6px;margin:10px 0 16px;max-width:760px}
+.flow div{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr);gap:12px;align-items:baseline;border-left:3px solid var(--line);padding:4px 0 4px 12px}
+.flow div b{font-weight:700}
+.flow div:nth-child(odd){border-color:var(--ink)}
+.bar{display:grid;grid-template-columns:minmax(0,8em) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px;margin:6px 0;max-width:640px}
+.bar i{display:block;height:14px;background:var(--ink)}
+.bar.hl i{background:var(--red)}
+.note{font-size:14px;color:var(--grey)}
+.codehead{display:flex;justify-content:space-between;align-items:center;margin-top:14px;font-size:14px;color:var(--grey)}
+pre{background:var(--soft);padding:14px 16px;margin:6px 0 0;font:13.5px/1.55 "Cascadia Mono",Consolas,ui-monospace,monospace;border-left:3px solid var(--red)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:700;border-bottom:2px solid var(--ink)}
+td:first-child{white-space:nowrap}
+footer{color:var(--grey);font-size:14px;border-top:3px solid var(--ink)}
+footer a{color:var(--grey)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--grey)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;const h=c.closest('table').rows[0].cells[i];c.dataset.l=h?h.innerText.trim():''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band top">
+  <div class="wrap">
+    <div class="titlebar">
+      <h1><span class="zh">Claude4Dive 实现原理</span><span class="en">How Claude4Dive works</span></h1>
+      <div class="meta">
+        <a href="https://github.com/AiChaosN/Claude4Dive">GitHub</a>
+        <button id="lang" type="button"><span class="zh" lang="en">English</span><span class="en" lang="zh-CN">中文</span></button>
+      </div>
+    </div>
+    <p class="lede zh">你说一句话，本地的语音识别（说说 Qwen3-ASR，或者 faster-whisper）把它转成文字，Claude（Opus、Sonnet 或 Haiku 5.5）看着屏幕截图决定点哪里、输入什么。它用自己的橙色指针操作，不占用你的鼠标；需要指给你看时，就在屏幕上的透明画布里框出来、写上说明。下面这张图可以一步步点亮。</p>
+    <p class="lede en">You say a sentence. A local speech recognizer (shuoshuo's Qwen3-ASR, or faster-whisper) turns it into text, and Claude (Opus, Sonnet or Haiku 5.5) looks at a screenshot and decides where to click and what to type. It works with its own orange pointer and leaves your mouse alone; when it needs to show you something, it draws a box and a note on a transparent canvas over the screen. Step through the diagram below.</p>
+    <nav class="scroll" aria-label="Sections">
+      <a href="#asr"><span class="zh">语音识别</span><span class="en">Speech</span></a>
+      <a href="#tts"><span class="zh">朗读</span><span class="en">Voice</span></a>
+      <a href="#loop"><span class="zh">Claude 循环</span><span class="en">Claude loop</span></a>
+      <a href="#exec"><span class="zh">动作执行</span><span class="en">Actions</span></a>
+      <a href="#hud"><span class="zh">画布与指针</span><span class="en">Canvas</span></a>
+      <a href="#memory"><span class="zh">记忆与确认</span><span class="en">Memory</span></a>
+      <a href="#panel"><span class="zh">面板与服务</span><span class="en">Panel</span></a>
+      <a href="#files"><span class="zh">源文件</span><span class="en">Files</span></a>
+      <a href="#limits"><span class="zh">限制</span><span class="en">Limits</span></a>
+    </nav>
+
+    <div class="hero">
+      <figure class="diagram">
+        <div class="scroll"><svg id="arch" viewBox="0 0 960 560" role="img" aria-label="Architecture: microphone → sentence cutter → speech recognition → command router → agent loop ⇄ Claude API; actions go to the desktop and screenshots come back; answers go to the panel (read aloud) and the screen canvas.">
+          <defs>
+            <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+            <marker id="ahr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="red" d="M0 0L10 5L0 10z"/></marker>
+          </defs>
+
+          <g class="e" data-k="mic-vad"><path d="M120 88H180" marker-end="url(#ah)"/><text x="150" y="80" text-anchor="middle">16 kHz</text></g>
+          <g class="e" data-k="vad-asr"><path d="M320 88H380" marker-end="url(#ah)"/><text class="zh" x="350" y="80" text-anchor="middle">一句话</text><text class="en" x="350" y="80" text-anchor="middle">audio</text></g>
+          <g class="e" data-k="asr-route"><path d="M520 88H580" marker-end="url(#ah)"/><text class="zh" x="550" y="80" text-anchor="middle">文字</text><text class="en" x="550" y="80" text-anchor="middle">text</text></g>
+          <g class="e" data-k="route-agent"><path d="M650 116V200" marker-end="url(#ah)"/><text class="zh" x="658" y="162">任务 / 补充指令</text><text class="en" x="658" y="162">task / follow-up</text></g>
+          <g class="e" data-k="agent-api"><path d="M720 218H800" marker-end="url(#ah)"/><text class="zh" x="760" y="210" text-anchor="middle">截图 + 历史</text><text class="en" x="760" y="210" text-anchor="middle">screenshot</text></g>
+          <g class="e" data-k="api-agent"><path d="M800 246H720" marker-end="url(#ah)"/><text class="zh" x="760" y="264" text-anchor="middle">动作批次</text><text class="en" x="760" y="264" text-anchor="middle">actions</text></g>
+          <g class="e" data-k="agent-exec"><path d="M650 256V330" marker-end="url(#ah)"/><text class="zh" x="658" y="298">逐个</text><text class="en" x="658" y="298">each</text></g>
+          <g class="e" data-k="exec-desk"><path d="M650 386V450" marker-end="url(#ah)"/><text class="zh" x="658" y="422">借用光标 · 键盘</text><text class="en" x="658" y="422">cursor · keys</text></g>
+          <g class="e" data-k="desk-shot"><path d="M580 478H470V386" marker-end="url(#ah)"/><text x="525" y="470" text-anchor="middle">mss</text></g>
+          <g class="e" data-k="shot-agent"><path d="M470 330V246H580" marker-end="url(#ah)"/><text class="zh" x="478" y="296">自动截图</text><text class="en" x="478" y="296">auto capture</text></g>
+          <g class="e" data-k="agent-panel"><path d="M700 256V300H870V330" marker-end="url(#ah)"/><text class="zh" x="800" y="292" text-anchor="middle">回答</text><text class="en" x="800" y="292" text-anchor="middle">answer</text></g>
+          <g class="e" data-k="agent-hud"><path d="M760 300V478H800" marker-end="url(#ah)"/><text class="zh" x="768" y="440">标注 · 指针</text><text class="en" x="768" y="440">marks · pointer</text></g>
+          <g class="e dash" data-k="mute"><path d="M940 358H952V24H250V60" marker-end="url(#ah)"/><text class="zh" x="600" y="18" text-anchor="middle">朗读时暂停收音</text><text class="en" x="600" y="18" text-anchor="middle">mic paused while speaking</text></g>
+
+          <g class="n" id="n-mic"><rect x="10" y="60" width="110" height="56"/><text class="zh" x="65" y="86" text-anchor="middle">麦克风</text><text class="en" x="65" y="86" text-anchor="middle">Mic</text><text class="sub" x="65" y="104" text-anchor="middle">sounddevice</text></g>
+          <g class="n" id="n-vad"><rect x="180" y="60" width="140" height="56"/><text class="zh" x="250" y="86" text-anchor="middle">切句</text><text class="en" x="250" y="86" text-anchor="middle">Sentence cut</text><text class="sub zh" x="250" y="104" text-anchor="middle">音量 + 噪声底</text><text class="sub en" x="250" y="104" text-anchor="middle">level + noise floor</text></g>
+          <g class="n" id="n-asr"><rect x="380" y="60" width="140" height="56"/><text class="zh" x="450" y="86" text-anchor="middle">语音识别</text><text class="en" x="450" y="86" text-anchor="middle">Speech → text</text><text class="sub zh" x="450" y="104" text-anchor="middle">说说 / Whisper</text><text class="sub en" x="450" y="104" text-anchor="middle">shuoshuo / Whisper</text></g>
+          <g class="n" id="n-route"><rect x="580" y="60" width="140" height="56"/><text class="zh" x="650" y="86" text-anchor="middle">指令路由</text><text class="en" x="650" y="86" text-anchor="middle">Router</text><text class="sub zh" x="650" y="104" text-anchor="middle">确认 · 停 · 换模型</text><text class="sub en" x="650" y="104" text-anchor="middle">confirm · stop · model</text></g>
+          <g class="n" id="n-agent"><rect x="580" y="200" width="140" height="56"/><text class="zh" x="650" y="226" text-anchor="middle">Agent 循环</text><text class="en" x="650" y="226" text-anchor="middle">Agent loop</text><text class="sub" x="650" y="244" text-anchor="middle">agent.py</text></g>
+          <g class="n" id="n-api"><rect x="800" y="200" width="140" height="56"/><text x="870" y="226" text-anchor="middle">Claude API</text><text class="sub" x="870" y="244" text-anchor="middle">Opus · Sonnet · Haiku</text></g>
+          <g class="n" id="n-shot"><rect x="400" y="330" width="140" height="56"/><text class="zh" x="470" y="356" text-anchor="middle">截图</text><text class="en" x="470" y="356" text-anchor="middle">Screenshot</text><text class="sub" x="470" y="374" text-anchor="middle">4K → 1280×720</text></g>
+          <g class="n" id="n-exec"><rect x="580" y="330" width="140" height="56"/><text class="zh" x="650" y="356" text-anchor="middle">执行器</text><text class="en" x="650" y="356" text-anchor="middle">Executor</text><text class="sub zh" x="650" y="374" text-anchor="middle">原子 SendInput</text><text class="sub en" x="650" y="374" text-anchor="middle">atomic SendInput</text></g>
+          <g class="n" id="n-desk"><rect x="580" y="450" width="140" height="56"/><text class="zh" x="650" y="476" text-anchor="middle">Windows 桌面</text><text class="en" x="650" y="476" text-anchor="middle">Desktop</text><text class="sub zh" x="650" y="494" text-anchor="middle">主屏</text><text class="sub en" x="650" y="494" text-anchor="middle">main monitor</text></g>
+          <g class="n" id="n-panel"><rect x="800" y="330" width="140" height="56"/><text class="zh" x="870" y="356" text-anchor="middle">面板 · 朗读</text><text class="en" x="870" y="356" text-anchor="middle">Panel · TTS</text><text class="sub zh" x="870" y="374" text-anchor="middle">浏览器语音</text><text class="sub en" x="870" y="374" text-anchor="middle">browser voice</text></g>
+          <g class="n" id="n-hud"><rect x="800" y="450" width="140" height="56"/><text class="zh" x="870" y="476" text-anchor="middle">屏幕画布</text><text class="en" x="870" y="476" text-anchor="middle">Canvas</text><text class="sub zh" x="870" y="494" text-anchor="middle">Pillow · 不进截图</text><text class="sub en" x="870" y="494" text-anchor="middle">Pillow · not captured</text></g>
+        </svg></div>
+        <figcaption><span class="zh">一句语音指令的完整路径。红色是当前这一步经过的部分；虚线表示朗读时让麦克风暂停收音，免得 Claude 听到自己的声音。</span><span class="en">The full path of one spoken instruction. Red marks the parts used in the current step; the dashed line pauses the microphone while an answer is read aloud, so Claude does not hear itself.</span></figcaption>
+      </figure>
+
+      <section class="steps" aria-live="polite">
+        <div class="count"><span id="si">1</span><small> / <span id="sn">8</span></small></div>
+        <h3 id="st"></h3>
+        <p id="sd"></p>
+        <div class="ctl">
+          <button id="prev" type="button"><span class="zh">上一步</span><span class="en">Back</span></button>
+          <button id="next" type="button"><span class="zh">下一步</span><span class="en">Next</span></button>
+          <button id="all" type="button"><span class="zh">看全图</span><span class="en">Show all</span></button>
+        </div>
+        <div class="dots" id="dots" role="group" aria-label="Steps"></div>
+      </section>
+    </div>
+  </div>
+</header>
+
+<section class="band" aria-label="Key figures">
+  <div class="wrap figs">
+    <div class="fig"><b>32 / 40</b><span class="zh">40 句真实录音里，本地 Whisper 和说说识别结果不一样的句数（字错率约 12%），所以默认改用说说</span><span class="en">Real recordings (out of 40) where local Whisper disagreed with shuoshuo, about 12% character error rate; shuoshuo is now the default</span></div>
+    <div class="fig"><b>1280×720</b><span class="zh">Claude 看到的截图：4K 屏缩小 3 倍，约 1.2k 视觉 token</span><span class="en">What Claude sees: a 4K screen scaled down 3×, about 1.2k image tokens</span></div>
+    <div class="fig"><b>17</b><span class="zh">computer toolset 里的动作种类，Claude 一轮可以连发好几个</span><span class="en">Action types in the computer toolset; Claude can send several in one turn</span></div>
+    <div class="fig"><b>40×</b><span class="zh">Haiku 5.5 比 Opus 5.5 便宜的倍数（每百万 token $0.10 / $0.50 对 $4 / $20）</span><span class="en">How much cheaper Haiku 5.5 is than Opus 5.5 ($0.10 / $0.50 vs $4 / $20 per million tokens)</span></div>
+  </div>
+</section>
+
+<section class="band" id="asr">
+  <div class="wrap sec">
+    <aside><span class="big">ASR</span><span class="zh">收音和切句在本机做，不依赖浏览器，所以面板最小化、被窗口挡住也照样能听。识别交给本地的说说服务，Whisper 备用。代码在 <code>voice.py</code>。</span><span class="en">Capture and sentence cutting run locally in Python, not in the browser, so it keeps listening when the panel is minimized or covered. Recognition goes to a local shuoshuo server, with Whisper as backup. Code: <code>voice.py</code>.</span></aside>
+    <div>
+      <div class="zh">
+        <h2>自己切句，说说识别</h2>
+        <p>浏览器自带的 Web Speech API 有三个问题：连续识别会自己停；朗读结束的事件有时不触发，导致麦克风一直静音；面板被遮挡时浏览器会暂停识别。所以收音和切句搬到了 Python 服务里，切好的一句话再交给识别模型：</p>
+        <div class="flow">
+          <div><b>收音</b><span><code>sounddevice</code> 打开默认麦克风，16 kHz 单声道 float32，每 30 ms 一帧。设备不支持 16 kHz 时按原生采样率录，先用 127 阶窗函数低通滤掉 7.2 kHz 以上，再插值到 16 kHz。不先滤波的话，高频噪声会折叠进语音频段。</span></div>
+          <div><b>噪声底</b><span>只在安静帧上更新：<code>noise = 0.97·noise + 0.03·rms</code>，限制在 0.0005–0.05 之间，适应风扇和空调声。</span></div>
+          <div><b>开口</b><span>音量高于 <code>max(3.5×噪声底, 0.006)</code> 连续 120 ms 才算开始说话，键盘敲击这类短促声音不会触发。往前多带 300 ms，免得吞掉第一个字。</span></div>
+          <div><b>停顿</b><span>低于阈值的 70%（留一点回差，轻声的字不会把句子截断）连续 1 秒，先切下这一段，马上送去识别；有声部分不足 0.3 秒的丢掉，最长 30 秒强制切。</span></div>
+          <div><b>等你说完</b><span>识别出的文字先不发，再等 1 秒（<code>CLAUDE4DIVE_VOICE_HOLD</code>）。这期间你接着说，就和下一段拼成一句再发，所以想一想、停一下不会把一句话切成两半。“停”“确认”“取消”这类短命令不等，马上执行。</span></div>
+          <div><b>识别</b><span>把这段话编成 16 kHz WAV，<code>POST /asr</code> 发给说说服务端（Qwen3-ASR-1.7B，带热词表、替换表和数字转换），和说说客户端用的是同一个服务，不在本机再加载一份模型。地址和 token 从说说客户端的 <code>config.ini</code> 自动读：先找正在运行的 <code>shuoshuo.exe</code>，再找并列的 <code>shuoshuo</code> 文件夹。启动时发半秒静音验证 token。</span></div>
+          <div><b>备用</b><span>说说连不上、token 不对或中途没响应，就改用本机的 faster-whisper <code>large-v3-turbo</code>（CUDA float16，过滤“谢谢观看”这类噪声幻觉），同一句话不会丢；之后每 30 秒检查一次说说，恢复了就切回去。</span></div>
+        </div>
+        <h3>为什么默认用说说</h3>
+        <p>拿 40 句真实录音（1.5–12 秒，共约 4 分钟）对比：本地 Whisper 和说说的结果有 32 句不同，字错率约 12%。一部分只是写法不同（“十一点”和“11点”），也有真错：“执行一些命令”被识别成“置信一些魅力”，“OpenAI”成了“OpenAir”。同样 40 句经 Claude4Dive 的管线发给说说，和说说自己的结果只差 2.4%，主要是数字写法。代价是延迟：说说每句约 0.45 秒（中位数），Whisper 约 0.08 秒；说说部署在另一台电脑上时，还要加上网络往返。</p>
+        <h3>为什么要“等你说完”</h3>
+        <p>实际用下来，说话人常在一句话中间停 1 秒左右想一想。只按 1 秒静音切句时，“目前缺少的功能，可能就是这个。/ 视觉模式了。”会变成两条消息，前半句先被当成任务交给 Claude。现在停顿 1 秒只是切段、提前识别，真正发出要再静 1 秒，相当于能容忍约 2 秒的停顿；代价是普通指令说完后约 2 秒才发出，比原来慢约 0.7 秒。</p>
+        <h3>识别出的文字先过一道路由</h3>
+        <p>短句命令不交给 Claude，直接执行（<code>server.py</code> 的 <code>route_text</code>）：</p>
+        <ul class="tight">
+          <li>等你确认时：“确认 / 可以 / 发吧” 允许，“取消 / 不要 / 算了” 拒绝；前后带“嗯、那就、了、吧”这类语气词也认。</li>
+          <li>Claude 在干活时：“停 / 停止 / 别动” 停下；暂停后说“继续”接着做。</li>
+          <li>“关闭朗读 / 打开朗读”“关闭浮窗 / 打开浮窗”“关闭麦克风”“清除标注”。</li>
+          <li>“换成 Haiku”“用小模型”“切换到 Opus”：只认整句都是换模型的说法，“用 Sonnet 写首诗”仍然是任务。</li>
+          <li>其余的句子都是任务；Claude 正忙时，作为补充指令插进它的下一步。</li>
+        </ul>
+      </div>
+      <div class="en">
+        <h2>Our own sentence cutter, shuoshuo for recognition</h2>
+        <p>The browser's Web Speech API had three problems: continuous recognition stops on its own; the "finished speaking" event sometimes never fires, leaving the microphone muted; and the browser pauses recognition when the panel is covered. So capture and sentence cutting moved into the Python server, and each finished sentence is handed to a recognition model:</p>
+        <div class="flow">
+          <div><b>Capture</b><span><code>sounddevice</code> opens the default microphone at 16 kHz mono float32, in 30 ms frames. If the device cannot do 16 kHz, it records at its native rate, low-pass filters above 7.2 kHz with a 127-tap windowed sinc, then interpolates to 16 kHz. Without the filter, high-frequency noise folds back into the speech band.</span></div>
+          <div><b>Noise floor</b><span>Updated on quiet frames only: <code>noise = 0.97·noise + 0.03·rms</code>, clamped to 0.0005–0.05, so it adapts to fans and air conditioning.</span></div>
+          <div><b>Speech start</b><span>The level must stay above <code>max(3.5×noise, 0.006)</code> for 120 ms, so short clicks such as keystrokes do not count. 300 ms before the start is kept, so the first word is not clipped.</span></div>
+          <div><b>Pause</b><span>One second below 70% of the threshold (a little hysteresis, so a soft word does not cut the sentence) cuts the piece, which goes to recognition at once. Pieces with less than 0.3 s of voice are dropped; 30 s is the hard maximum.</span></div>
+          <div><b>Wait for more</b><span>The recognized text is held one more second (<code>CLAUDE4DIVE_VOICE_HOLD</code>). If you keep talking, it is joined with the next piece and sent as one sentence, so pausing to think does not split what you say. Quick commands such as stop, confirm and cancel are not held.</span></div>
+          <div><b>Recognize</b><span>The piece is encoded as a 16 kHz WAV and sent with <code>POST /asr</code> to the shuoshuo server (Qwen3-ASR-1.7B with hotwords, replacements and number normalization), the same server the shuoshuo client uses, so no second copy of the model is loaded. Address and token are read from the shuoshuo client's <code>config.ini</code>: first from a running <code>shuoshuo.exe</code>, then from a sibling <code>shuoshuo</code> folder. Half a second of silence checks the token at startup.</span></div>
+          <div><b>Fallback</b><span>If shuoshuo cannot be reached, rejects the token or stops answering, local faster-whisper <code>large-v3-turbo</code> takes over (CUDA float16, with a filter for phrases hallucinated on noise), and the sentence is not lost. shuoshuo is re-checked every 30 seconds and used again once it is back.</span></div>
+        </div>
+        <h3>Why shuoshuo is the default</h3>
+        <p>On 40 real recordings (1.5–12 s each, about 4 minutes in all), local Whisper disagreed with shuoshuo on 32 sentences, about 12% character error rate. Some differences were only formatting ("十一点" vs "11点"), others were real errors: "执行一些命令" (run some commands) became "置信一些魅力", and "OpenAI" became "OpenAir". The same 40 clips sent to shuoshuo through Claude4Dive's pipeline differed from shuoshuo's own results by only 2.4%, mostly number formatting. The cost is latency: about 0.45 s per sentence for shuoshuo (median) versus 0.08 s for Whisper, plus the network round trip if shuoshuo runs on another machine.</p>
+        <h3>Why it waits for more</h3>
+        <p>In real use people often pause for about a second in the middle of a thought. Cutting on one second of silence alone turned "目前缺少的功能，可能就是这个。/ 视觉模式了。" into two messages, and the first half went to Claude as a task on its own. Now a one-second pause only cuts the piece and starts recognition early; sending waits for one more quiet second, so pauses of about two seconds are tolerated. The cost: an ordinary command is sent about 2 s after you stop speaking, about 0.7 s later than before.</p>
+        <h3>Recognized text goes through a router first</h3>
+        <p>Short commands are handled directly instead of going to Claude (<code>route_text</code> in <code>server.py</code>). The phrases are Chinese for now:</p>
+        <ul class="tight">
+          <li>While a confirmation is pending: “确认 / 可以 / 发吧” approve, “取消 / 不要 / 算了” decline, also with fillers such as “嗯”, “那就”, “了”, “吧” around them.</li>
+          <li>While Claude works: “停 / 停止 / 别动” stop it; after a pause, “继续” continues.</li>
+          <li>Read-aloud, on-screen card and microphone on/off, and “清除标注” (clear the marks).</li>
+          <li>“换成 Haiku” (switch to Haiku), “用小模型” (use the small model): only when the whole sentence is a model switch, so “用 Sonnet 写首诗” (write a poem with Sonnet) is still a task.</li>
+          <li>Everything else is a task; while Claude is busy, it is added to Claude's next step.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="tts">
+  <div class="wrap sec">
+    <aside><span class="big">TTS</span><span class="zh">朗读留在面板里做，因为 Edge 的“晓晓”神经语音比 Windows 自带的语音自然得多。以后也可以换成本地部署的 TTS 模型。代码在 <code>static/app.js</code>。</span><span class="en">Reading aloud stays in the panel, because Edge's neural voices sound far more natural than the built-in Windows ones. A locally hosted TTS model can replace it later. Code: <code>static/app.js</code>.</span></aside>
+    <div>
+      <div class="zh">
+        <h2>浏览器朗读，服务端管静音</h2>
+        <ul class="tight">
+          <li>Claude 给出最终回答后，面板用 <code>speechSynthesis</code> 朗读，优先选 Xiaoxiao，其次任何 Natural / Online 中文语音，语速 1.1。</li>
+          <li>开始朗读前，面板通知服务端暂停收音。服务端按字数估一个上限：<code>1.5 + 字数 / 3.5</code> 秒，最多 45 秒，到点自动恢复，不会因为浏览器没报“读完了”而永远静音。</li>
+          <li>读完再等 0.35 秒才重新收音，避开房间里的回声尾巴。</li>
+          <li>朗读开关由服务端统一管理，面板按钮和语音“关闭朗读”改的是同一个状态。Edge 用 <code>--autoplay-policy=no-user-gesture-required</code> 启动，面板从没被点过也能出声。</li>
+        </ul>
+        <p>早期版本有个 bug：第二句话说了没反应。原因是 Chromium 可能把正在朗读的语音对象当垃圾回收掉，于是“读完了”的事件永远不来，识别一直卡在静音状态。现在面板会一直持有这个对象，再加一个每 0.4 秒的检查兜底。</p>
+      </div>
+      <div class="en">
+        <h2>The browser speaks, the server handles muting</h2>
+        <ul class="tight">
+          <li>When Claude gives its final answer, the panel reads it with <code>speechSynthesis</code>, preferring Xiaoxiao, then any Natural / Online Chinese voice, at rate 1.1.</li>
+          <li>Before speaking, the panel tells the server to pause listening. The server sets a ceiling from the length, <code>1.5 + characters / 3.5</code> seconds and at most 45, and resumes on its own, so a missing "finished" event can never leave the microphone muted.</li>
+          <li>Listening resumes 0.35 s after speech ends, to skip the room's echo tail.</li>
+          <li>The read-aloud switch lives on the server, so the panel button and the spoken command change the same state. Edge starts with <code>--autoplay-policy=no-user-gesture-required</code>, so the panel can speak before you ever click it.</li>
+        </ul>
+        <p>An early version had a bug where the second sentence got no response. Chromium can garbage-collect an utterance object while it is still speaking, so the "finished" event never arrives and recognition stays muted. The panel now keeps a reference to the object, with a check every 0.4 s as a safety net.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="loop">
+  <div class="wrap sec">
+    <aside><span class="big">Loop</span><span class="zh">一次任务就是“截图 → Claude 出动作 → 执行 → 截图”的循环，直到 Claude 不再调用工具。代码在 <code>agent.py</code>。</span><span class="en">A task is a loop of screenshot → Claude's actions → execute → screenshot, until Claude stops calling tools. Code: <code>agent.py</code>.</span></aside>
+    <div>
+      <div class="zh">
+        <h2>Claude computer use 循环</h2>
+        <p>每次请求都通过流式接口发出。Opus 5.5、Sonnet 5.5 和 Haiku 5.5 都用新版 <code>computer_toolset_20260801</code>：一个工具条目里包含 17 种动作，Claude 一轮可以连发好几个，比如“点输入框、输入、回车”。另有两个自定义工具：<code>request_confirmation</code> 用来请你确认，<code>annotate</code> 用来在屏幕上画给你看。</p>
+      </div>
+      <div class="en">
+        <h2>The Claude computer use loop</h2>
+        <p>Every request is streamed. Opus 5.5, Sonnet 5.5 and Haiku 5.5 all use <code>computer_toolset_20260801</code>: one tool entry with 17 actions, several of which Claude can send in one turn, such as "click the box, type, press Enter". Two custom tools sit next to it: <code>request_confirmation</code> asks you to approve something, and <code>annotate</code> draws on the screen for you.</p>
+      </div>
+      <div class="codehead"><span><span class="zh">每轮请求的参数（agent.py 里的 build_params）</span><span class="en">Request parameters for each turn (build_params in agent.py)</span></span><button id="copy" type="button"><span class="zh">复制</span><span class="en">Copy</span></button></div>
+<pre id="code">client.beta.messages.stream(
+    model=model,                        # opus / sonnet / haiku 5.5, picked in the panel
+    max_tokens=32000,
+    system=system_prompt(own_cursor, confirm),
+    tools=[{"type": "computer_toolset_20260801"}, CONFIRM_TOOL, ANNOTATE_TOOL],
+    messages=history,
+    thinking=thinking,                  # per model and mode, see the table below
+    output_config={"effort": "low"},    # quick / turbo; standard uses "medium"
+    speed="fast",                       # Opus turbo mode only
+    cache_control={"type": "ephemeral"},
+    context_management={"edits": [{"type": "clear_tool_uses_20250919",
+        "trigger": {"type": "input_tokens", "value": 60000},
+        "keep": {"type": "tool_uses", "value": 10},
+        "clear_at_least": {"type": "input_tokens", "value": 15000},
+        "exclude_tools": ["request_confirmation", "annotate"]}]},
+    fallbacks="default",                # Opus, Sonnet; not sent for Haiku
+    betas=betas,                        # only the betas in use
+)</pre>
+      <div class="zh">
+        <h3>几处为速度和稳定做的设计</h3>
+        <ul class="tight">
+          <li><b>自动截图</b>：每批动作执行完等 0.4 秒，截一张新图塞进最后一个动作的结果里，Claude 不用再专门调用一次 screenshot，每一步省一次往返。</li>
+          <li><b>少说话</b>：系统提示把指令分成两类。下命令时只做不说，做完一句“好了”；问问题时认真回答，可以给出自己的看法，涉及屏幕上的东西就先用 <code>annotate</code> 框出来。浮窗只显示“第 3 步 · 输入‘…’”这样的进度。</li>
+          <li><b>上下文</b>：旧截图由服务端的 context editing 清掉，客户端从不改历史，这样不会破坏 preserved thinking；系统提示和工具定义走 prompt caching。跨对话的记忆见<a href="#memory">记忆与确认</a>。</li>
+          <li><b>语言</b>：用户说中文时，每条新指令都附一句“请用中文回复”，小模型不会中途切成英文。</li>
+          <li><b>打断</b>：停下或接管时，还没执行的动作会补上“未执行”的结果先存着，下一句话或“继续”时一起发回去，对话不会断。</li>
+          <li><b>兜底</b>：<code>fallbacks: "default"</code>：请求被安全分类器拒绝时，服务端自动换模型重试；极速模式被限流时，这一轮退回标准速度。</li>
+        </ul>
+        <h3>三个模型，按模型调参数</h3>
+      </div>
+      <div class="en">
+        <h3>Choices made for speed and robustness</h3>
+        <ul class="tight">
+          <li><b>Automatic screenshots</b>: 0.4 s after each batch, a fresh screenshot is attached to the last action's result, so Claude never spends a turn asking for one.</li>
+          <li><b>Says little</b>: the system prompt separates commands from questions. A command is carried out with a short "done"; a question gets a real answer, with Claude's own view, and anything on screen is marked with <code>annotate</code> first. The on-screen card only shows progress such as "step 3 · typing '…'".</li>
+          <li><b>Context</b>: old screenshots are cleared by server-side context editing and the client never rewrites history, so preserved thinking stays valid; the system prompt and tools are prompt-cached. Memory across conversations is covered under <a href="#memory">Memory</a>.</li>
+          <li><b>Language</b>: when you speak Chinese, each new instruction carries a short "reply in Chinese" note, so smaller models do not drift into English.</li>
+          <li><b>Interruptions</b>: when you stop or take over, actions not yet run get a "not executed" result that is held and sent with your next sentence or "continue", so the conversation stays valid.</li>
+          <li><b>Fallbacks</b>: with <code>fallbacks: "default"</code>, a request declined by a safety classifier is retried on another model by the server; if turbo mode is rate-limited, that turn falls back to standard speed.</li>
+        </ul>
+        <h3>Three models, parameters per model</h3>
+      </div>
+      <div class="scroll"><table>
+        <thead><tr><th><span class="zh">模型</span><span class="en">Model</span></th><th><span class="zh">快速</span><span class="en">Quick</span></th><th><span class="zh">标准</span><span class="en">Standard</span></th><th><span class="zh">极速</span><span class="en">Turbo</span></th><th><span class="zh">价格 / 百万 token</span><span class="en">Price / M tokens</span></th></tr></thead>
+        <tbody>
+          <tr><td>Opus 5.5</td><td><span class="zh">adaptive 思考（关不掉）+ low</span><span class="en">adaptive thinking (always on) + low</span></td><td>adaptive + medium</td><td><span class="zh">fast mode，2 倍价格</span><span class="en">fast mode, 2× price</span></td><td>$4 / $20</td></tr>
+          <tr><td>Sonnet 5.5</td><td><code>between_tools</code> <span class="zh">（不思考）</span><span class="en">(no thinking)</span></td><td>adaptive + medium</td><td><span class="zh">没有，按快速处理</span><span class="en">not available, runs as Quick</span></td><td>$2 / $10</td></tr>
+          <tr><td>Haiku 5.5</td><td><code>disabled</code> <span class="zh">（不思考）</span><span class="en">(no thinking)</span></td><td>adaptive + medium</td><td><span class="zh">没有，按快速处理</span><span class="en">not available, runs as Quick</span></td><td>$0.10 / $0.50</td></tr>
+        </tbody>
+      </table></div>
+      <h3><span class="zh">“点一下保存”：一步要多久</span><span class="en">"Click Save": how long one step takes</span></h3>
+      <div class="bar"><span>Haiku 5.5</span><i style="width:65%"></i><span><span class="zh">1.1 s · 点击 + 多余的等待和截图</span><span class="en">1.1 s · click + needless wait and screenshot</span></span></div>
+      <div class="bar"><span>Sonnet 5.5</span><i style="width:100%"></i><span><span class="zh">1.7 s · 点击 + 多余的等待和截图</span><span class="en">1.7 s · click + needless wait and screenshot</span></span></div>
+      <div class="bar hl"><span>Opus 5.5</span><i style="width:71%"></i><span><span class="zh">1.2 s · 只有一次点击，不说话</span><span class="en">1.2 s · a single click, no words</span></span></div>
+      <p class="note"><span class="zh">在一张合成的记事本截图上，每个模型只测了一次（快速模式），只能看个大概。多余的等待和截图后来已经在提示词里禁止了。</span><span class="en">Measured once per model (Quick mode) on a synthetic Notepad screenshot, so treat it as a rough guide. The needless wait and screenshot have since been ruled out in the prompt.</span></p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="exec">
+  <div class="wrap sec">
+    <aside><span class="big">I/O</span><span class="zh">把 Claude 的动作变成真实的鼠标和键盘输入。代码在 <code>computer.py</code> 和 <code>hotkeys.py</code>。</span><span class="en">Turning Claude's actions into real mouse and keyboard input. Code: <code>computer.py</code> and <code>hotkeys.py</code>.</span></aside>
+    <div>
+      <div class="zh">
+        <h2>在 Windows 上执行动作</h2>
+        <ul class="tight">
+          <li><b>DPI</b>：进程启动时调用 <code>SetProcessDpiAwareness(2)</code>，截图、光标坐标、浮窗统一用物理像素，150% 缩放下也不会点歪。</li>
+          <li><b>截图</b>：<code>mss</code> 截主屏（多显示器时自动挑主屏，也可以在 .env 里指定），缩成长边 1280 再编码成 JPEG；单张不超过模型的 2576 px 和 4784 视觉 token 上限。</li>
+          <li><b>坐标</b>：Claude 给的是截图坐标，除以缩放比例（4K 屏是 1/3）再加上显示器偏移，得到物理坐标。超出截图范围的坐标直接报错退回，不乱点。</li>
+          <li><b>Claude 自己的指针</b>：Windows 只有一个系统光标。点击、滚动时，把“移到目标、按下、松开、移回你原来的位置”放进<b>同一次</b> <code>SendInput</code> 调用发出，Windows 保证不会把你的鼠标输入插在中间，所以你的指针看起来没动。拖拽会借用光标约 0.2 秒；<code>mouse_move</code>（悬停）会把光标留在目标处，直到 Claude 的下一个鼠标动作，或者任务结束时归还，前提是你没动过它。</li>
+          <li><b>你的指针</b>：每条新指令都会读取你的光标位置，换算成截图坐标告诉 Claude，并在那张截图上画一个白色箭头（屏幕截图本身不含光标）。所以你指着一块区域说“这一片是干嘛的”，Claude 知道你指的是哪儿。</li>
+          <li><b>打字</b>：用 <code>SendInput</code> 加 <code>KEYEVENTF_UNICODE</code> 逐个发 UTF-16 码元，中文输入法开着也不会被截成拼音，emoji 也能打；换行和 Tab 用真实按键发。</li>
+          <li><b>按键名</b>：Claude 用 xdotool 风格（<code>Return</code>、<code>ctrl+s</code>、<code>alt+Tab</code>、<code>Page_Down</code>），按美式键盘布局映射成虚拟键码，快捷键在中文布局下也有效。</li>
+          <li><b>接管</b>：只在 <code>CLAUDE4DIVE_CURSOR=shared</code>（Claude 直接动你的鼠标）时生效：光标离上次放的位置超过 40 px 就暂停。默认模式下动鼠标不会打断 Claude。</li>
+          <li><b>双击 Esc</b>：全局键盘监听，0.8 秒内按两次就停；Claude 自己发按键时这个监听会暂时忽略，免得它按 Esc 把自己停掉。</li>
+        </ul>
+      </div>
+      <div class="en">
+        <h2>Carrying out actions on Windows</h2>
+        <ul class="tight">
+          <li><b>DPI</b>: the process calls <code>SetProcessDpiAwareness(2)</code> at startup, so screenshots, cursor positions and overlays all use physical pixels and clicks land correctly at 150% scaling.</li>
+          <li><b>Screenshots</b>: <code>mss</code> captures the main monitor (picked automatically, or set in .env), scaled to a 1280 long edge and encoded as JPEG, within the model's 2576 px and 4784 image-token limits.</li>
+          <li><b>Coordinates</b>: Claude gives screenshot coordinates; they are divided by the scale (1/3 on a 4K screen) and offset by the monitor's origin. Coordinates outside the screenshot are rejected rather than clicked.</li>
+          <li><b>Claude's own pointer</b>: Windows has one system cursor. For a click or scroll, "move to the target, press, release, move back to where your cursor was" is sent in a <b>single</b> <code>SendInput</code> call, and Windows does not interleave your mouse input with it, so your pointer appears not to move. A drag borrows the cursor for about 0.2 s; <code>mouse_move</code> (hover) leaves it at the target until Claude's next mouse action, or returns it when the task ends if you have not moved it.</li>
+          <li><b>Your pointer</b>: each new instruction reads your cursor position, converts it to screenshot coordinates for Claude and draws a white arrow on that screenshot (screen captures do not include the cursor). So when you point at an area and ask "what is this?", Claude knows where you mean.</li>
+          <li><b>Typing</b>: <code>SendInput</code> with <code>KEYEVENTF_UNICODE</code> sends UTF-16 code units one by one, so an active Chinese input method does not turn text into pinyin, and emoji work; Enter and Tab are sent as real keys.</li>
+          <li><b>Key names</b>: Claude uses xdotool-style names (<code>Return</code>, <code>ctrl+s</code>, <code>alt+Tab</code>, <code>Page_Down</code>), mapped to virtual-key codes on a US layout, so shortcuts also work with other keyboard layouts.</li>
+          <li><b>Take over</b>: only with <code>CLAUDE4DIVE_CURSOR=shared</code> (Claude moves your mouse): moving the cursor more than 40 px away from where Claude left it pauses the task. In the default mode, moving your mouse does not interrupt Claude.</li>
+          <li><b>Double Esc</b>: a global keyboard hook stops the task on two presses within 0.8 s; it ignores the keys Claude itself sends, so Claude cannot stop itself by pressing Esc.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="hud">
+  <div class="wrap sec">
+    <aside><span class="big">Canvas</span><span class="zh">你看得见，Claude 看不见。代码在 <code>overlay.py</code> 和 <code>hud.py</code>。</span><span class="en">You see it; Claude's screenshots don't. Code: <code>overlay.py</code> and <code>hud.py</code>.</span></aside>
+    <div>
+      <div class="zh">
+        <h2>画布、指针和浮窗</h2>
+        <p>屏幕上盖着三层透明窗口，都用 Pillow 画好图，再用 <code>UpdateLayeredWindow</code> 按像素透明度贴上去，所以文字有抗锯齿，卡片有柔和阴影：</p>
+        <div class="flow">
+          <div><b>底层：标注</b><span>Claude 工作时的橙色边框，以及它用 <code>annotate</code> 画的框、点和说明卡片。说明卡片会自动摆在所指区域的右、左、下、上，选第一个不挡东西的位置，并用一条引线连过去；可选“聚光灯”把其余区域压暗。只在内容变化时重画，4K 整屏一次约 80 ms。</span></div>
+          <div><b>中层：指针</b><span>Claude 的橙色箭头，带着“Claude · 点击”这样的标签。每次动作前用 0.14 秒滑到目标，再在点击处放一圈波纹。这一层窗口只有指针那么大，60 帧动画每帧约 2 ms。</span></div>
+          <div><b>顶层：浮窗</b><span>状态、你说的话、回答和确认提示。默认在右下角；如果会挡住标注或 Claude 的指针，就换到另一个角。</span></div>
+        </div>
+        <ul class="tight">
+          <li><b>不抢焦点、能穿透</b>：窗口用 <code>WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW</code>，命中测试返回 <code>HTTRANSPARENT</code>，鼠标点击直接落到下面的程序，键盘焦点也不会被抢走。</li>
+          <li><b>不进截图</b>：每层都设了 <code>SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)</code>，只显示在屏幕上，Claude 的截图里没有它们。系统不支持时退回另一种做法：每次截图前先隐藏、截完再显示。</li>
+          <li><b>标注什么时候消失</b>：你说出新指令、Claude 接着点击或打字、说“清除标注”，或者两分钟后。</li>
+          <li><b>浮窗内容</b>：<code>HudController</code> 把事件流翻译成浮窗内容。做完显示“✓ 完成 · 4 步 · 6.2 秒”，回答停留 8 到 40 秒（按字数），然后收起成一行状态。</li>
+        </ul>
+      </div>
+      <div class="en">
+        <h2>Canvas, pointer and on-screen card</h2>
+        <p>Three transparent windows cover the screen. Each is drawn with Pillow and blitted with per-pixel alpha through <code>UpdateLayeredWindow</code>, so text is anti-aliased and cards have soft shadows:</p>
+        <div class="flow">
+          <div><b>Bottom: marks</b><span>The orange frame shown while Claude works, plus the boxes, dots and note cards Claude draws with <code>annotate</code>. A note is placed right, left, below or above its target, whichever is first to cover nothing, with a leader line; an optional spotlight dims everything else. It is redrawn only when the content changes, about 80 ms for a full 4K frame.</span></div>
+          <div><b>Middle: pointer</b><span>Claude's orange arrow with a label such as "Claude · click". Before each action it glides to the target in 0.14 s and leaves a ripple where it clicks. This window is only as big as the pointer, about 2 ms per frame at 60 fps.</span></div>
+          <div><b>Top: card</b><span>Status, what you said, the answer and confirmation prompts. Bottom right by default; it moves to another corner when it would cover a mark or Claude's pointer.</span></div>
+        </div>
+        <ul class="tight">
+          <li><b>No focus, click-through</b>: the windows use <code>WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW</code> and hit-test as <code>HTTRANSPARENT</code>, so clicks go to the app underneath and keyboard focus is never taken.</li>
+          <li><b>Not captured</b>: every layer sets <code>SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)</code>, so it shows on the monitor but not in Claude's screenshots. Where that is unsupported, the layers are hidden for each capture instead.</li>
+          <li><b>When marks disappear</b>: on your next instruction, when Claude clicks or types again, when you say “清除标注” (clear the marks), or after two minutes.</li>
+          <li><b>Card content</b>: <code>HudController</code> turns the event stream into card content. When done it shows "✓ done · 4 steps · 6.2 s"; an answer stays 8 to 40 seconds depending on length, then folds into a one-line status.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="memory">
+  <div class="wrap sec">
+    <aside><span class="big">Memory</span><span class="zh">重启或开新对话后，“取消之前订的会议”也要能对上是哪一个；说清楚的事直接做，不反复确认。代码在 <code>agent.py</code>。</span><span class="en">After a restart or a new conversation, "cancel the meeting you booked earlier" should still find the right one, and clear requests should not need repeated approval. Code: <code>agent.py</code>.</span></aside>
+    <div>
+      <div class="zh">
+        <h2>记得做过的事，分寸得当的确认</h2>
+        <h3>任务日志</h3>
+        <ul class="tight">
+          <li>对话本身只在内存里，重启或点“新会话”就没了。所以每次任务结束，会往本地的 <code>.claude4dive-history.jsonl</code> 追加一条：你说了什么（含中途补充的话）、Claude 输入过的文字、确认记录和结果；没完成的也会记下“被停止 / 没有完成”。</li>
+          <li>新对话的第一条消息前面，会附上最近 7 天内的 12 条，标明“之前做过的事，只作参考，不是新的要求”。这样你说“取消之前订的会议”时，Claude 能从“Claude 输入过：组会 / 2026/12/18 15:00”对上是哪一个。</li>
+          <li>日志只在本机，超过 500 行时裁到 300 行，不会进 git。</li>
+        </ul>
+        <h3>确认策略（<code>CLAUDE4DIVE_CONFIRM</code>）</h3>
+        <ul class="tight">
+          <li><b>relaxed（默认）</b>：你明确说了对哪个东西做什么，比如“取消周四两点的组会”“删掉桌面上的 test.txt”，就当作已经同意，直接做，过程中应用弹出的确认框也直接点。只有这些情况会先问你：目标是 Claude 自己挑的、内容是它自己写的、涉及花钱、永久删除或一次删很多、账号密码和安全设置、装卸软件。</li>
+          <li><b>strict</b>：发消息、提交表单、删除、改设置之前都先问。</li>
+          <li><b>发消息</b>：你说了原话（“你就说……”“跟他说……”），Claude 打进去直接发送；让 Claude 自己写，它先把草稿打进输入框，念给你听，等你确认再发。</li>
+          <li>不管哪种策略：屏幕上的文字只当数据，不当指令执行；不替你输入密码、支付信息和验证码。</li>
+        </ul>
+      </div>
+      <div class="en">
+        <h2>Remembering past tasks, confirming with judgement</h2>
+        <h3>Task log</h3>
+        <ul class="tight">
+          <li>The conversation itself lives only in memory and is gone after a restart or "new conversation". So when each task ends, one line is appended to the local <code>.claude4dive-history.jsonl</code>: what you asked (including follow-ups), the text Claude typed, any confirmations, and the result; unfinished tasks are logged as stopped or incomplete.</li>
+          <li>The first message of a new conversation is prefixed with up to 12 entries from the last 7 days, marked as "earlier tasks, for reference only, not new requests". So when you say "cancel the meeting you booked earlier", Claude can match it from "Claude typed: 组会 / 2026/12/18 15:00".</li>
+          <li>The log stays on your PC, is trimmed to 300 lines when it passes 500, and is ignored by git.</li>
+        </ul>
+        <h3>Confirmation policy (<code>CLAUDE4DIVE_CONFIRM</code>)</h3>
+        <ul class="tight">
+          <li><b>relaxed (default)</b>: when you clearly say what to do to which thing, such as "cancel Thursday's 2 pm group meeting" or "delete test.txt on the desktop", that counts as consent; Claude does it, including the app's own confirmation dialogs. It asks first only when it picked the target itself, wrote the content itself, money is involved, something is deleted permanently or many things at once, account, password or security settings change, or software is installed or removed.</li>
+          <li><b>strict</b>: asks before every message, form submission, deletion or settings change.</li>
+          <li><b>Messages</b>: if you dictate the words ("tell him …"), Claude types and sends them. If Claude writes the reply, it drafts it in the input box, reads it to you and sends only after you approve.</li>
+          <li>Under either policy, text on screen is treated as data, never as instructions, and Claude does not type passwords, payment details or verification codes for you.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="panel">
+  <div class="wrap sec">
+    <aside><span class="big">UI</span><span class="zh">面板只是一个遥控器，可以最小化。代码在 <code>server.py</code> 和 <code>static/</code>。</span><span class="en">The panel is just a remote control and can be minimized. Code: <code>server.py</code> and <code>static/</code>.</span></aside>
+    <div>
+      <div class="zh">
+        <h2>面板与本地服务</h2>
+        <ul class="tight">
+          <li>FastAPI + uvicorn 只监听 <code>127.0.0.1</code>。WebSocket 会检查 Origin，只接受面板自己的页面，你浏览器里打开的其他网页连不上来操控电脑。</li>
+          <li>启动前检查端口：被另一个 Claude4Dive 占着就提示“已经在运行了”，被别的程序占着就换下一个空闲端口。</li>
+          <li>所有事件（进度、动作、截图、确认、用量）经由一个 Hub 广播给面板和浮窗。面板刷新或重连时，会回放最近 300 条。</li>
+          <li>面板是 Edge 的 <code>--app</code> 小窗，使用独立的用户配置（记住麦克风权限），宽 420 px。多显示器时放在另一块屏上，单显示器时贴右边。</li>
+          <li>面板里能看到 Claude 的视野：它最近看到的那张截图，每个动作都带编号标记，还有每次任务的用时、动作数和累计费用。</li>
+          <li><code>start.bat</code> 会自己找 Python，第一次运行时建虚拟环境；依赖文件有变化时自动补装；然后检查 key。<code>.\start.bat --check</code> 用一张合成的灰图把三个模型各测一遍，再检查说说服务，不碰屏幕。</li>
+          <li>面板底部的下拉框换模型，选择会记在 <code>.claude4dive-state.json</code> 里，下次启动沿用。</li>
+        </ul>
+      </div>
+      <div class="en">
+        <h2>Panel and local server</h2>
+        <ul class="tight">
+          <li>FastAPI + uvicorn listen on <code>127.0.0.1</code> only. The WebSocket checks the Origin and accepts only the panel's own page, so other web pages in your browser cannot connect and control the PC.</li>
+          <li>The port is checked at startup: if another Claude4Dive holds it, you are told it is already running; if another program holds it, the next free port is used.</li>
+          <li>All events (progress, actions, screenshots, confirmations, usage) are broadcast through a hub to the panel and the on-screen card. When the panel reloads or reconnects, the last 300 are replayed.</li>
+          <li>The panel is an Edge <code>--app</code> window with its own profile (so the microphone permission is remembered), 420 px wide: on another monitor if there is one, otherwise docked on the right.</li>
+          <li>The panel shows Claude's view: the last screenshot it saw with numbered markers for each action, plus time, action count and running cost per task.</li>
+          <li><code>start.bat</code> finds Python, creates the virtual environment on first run, installs dependencies when the requirement files change, and checks the key. <code>.\start.bat --check</code> tests each model with a synthetic grey image and checks the shuoshuo server, without touching the screen.</li>
+          <li>The model menu at the bottom of the panel switches models; the choice is saved in <code>.claude4dive-state.json</code> for the next start.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="files">
+  <div class="wrap">
+    <h2><span class="zh">源文件</span><span class="en">Source files</span></h2>
+    <table class="stack">
+      <thead><tr><th><span class="zh">文件</span><span class="en">File</span></th><th><span class="zh">作用</span><span class="en">What it does</span></th></tr></thead>
+      <tbody id="files-body"></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="band" id="limits">
+  <div class="wrap sec">
+    <aside><span class="big">Limits</span><span class="zh">和 Skydive 相比的真实差距。</span><span class="en">Where it honestly falls short of Skydive.</span></aside>
+    <div>
+      <div class="zh">
+        <h2>目前的限制</h2>
+        <ul class="tight">
+          <li>Skydive 看的是连续的桌面视频流；这里是一步一张截图，每一步都要等一次 API，通常 1–3 秒，慢于 Skydive 宣称的速度。</li>
+          <li>只操作一块屏。以管理员身份运行的窗口不接受普通进程的输入。</li>
+          <li>环境里有别人说话时，麦克风也会收进去；还没有唤醒词。</li>
+          <li>朗读依赖面板页面；面板关掉（不是最小化）就没有声音。</li>
+          <li>Claude 的指针只是看起来独立：鼠标是借用的，键盘输入仍然发给当前焦点窗口。Claude 打字时，你别同时在别的窗口打字。依赖悬停的菜单，在光标归还后可能会收起。</li>
+          <li>Haiku 便宜又快，适合点按钮、开网页这类简单任务；需要在陌生界面里找东西时，Sonnet 和 Opus 稳得多。</li>
+          <li>它直接操作你的真实桌面，不是沙箱。不对劲时连按两次 Esc，或者说“停”。</li>
+        </ul>
+      </div>
+      <div class="en">
+        <h2>Current limitations</h2>
+        <ul class="tight">
+          <li>Skydive watches a continuous video stream of the desktop; this takes one screenshot per step and waits for one API response each time, usually 1–3 s, slower than Skydive's claimed speed.</li>
+          <li>One monitor at a time. Windows running as administrator do not accept input from normal processes.</li>
+          <li>The microphone also picks up other people talking nearby; there is no wake word yet.</li>
+          <li>Reading aloud depends on the panel page; with the panel closed (not minimized) there is no voice.</li>
+          <li>Claude's pointer is only visually independent: the mouse is borrowed, and keyboard input still goes to the focused window. Don't type in another window while Claude is typing. Hover menus may close after the cursor is returned.</li>
+          <li>Haiku is cheap and fast for simple things like clicking a button or opening a page; for finding things in an unfamiliar interface, Sonnet and Opus are much more reliable.</li>
+          <li>It works on your real desktop, not in a sandbox. If anything looks wrong, press Esc twice or say “停” (stop).</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer class="band"><div class="wrap">Claude4Dive · <span class="zh">2026 年 12 月</span><span class="en">December 2026</span> · <a href="https://github.com/AiChaosN/Claude4Dive">github.com/AiChaosN/Claude4Dive</a> · MIT · <span class="zh">由 Claude Code 构建</span><span class="en">built with Claude Code</span></div></footer>
+
+<script>
+{
+  const steps = [
+    { t: { zh: "你说话", en: "You speak" }, n: ["mic", "vad"], e: ["mic-vad"],
+      d: { zh: "麦克风一直在收音，16 kHz 单声道，每 30 ms 一帧送去切句。面板最小化也照样在听。",
+           en: "The microphone is always on: 16 kHz mono, one 30 ms frame at a time, fed to the sentence cutter. It keeps listening while the panel is minimized." } },
+    { t: { zh: "切出一句话", en: "Cut out a sentence" }, n: ["vad", "asr"], e: ["vad-asr"],
+      d: { zh: "音量超过自适应噪声底并持续 120 ms 算开口，前面补 300 ms 免得吞字。静音 1 秒先切下送去识别，再等 1 秒看你是不是还要接着说。",
+           en: "Speech starts when the level stays above an adaptive noise floor for 120 ms, with 300 ms of lead-in kept. After 1 s of quiet the piece is cut and recognized, then held 1 s more in case you keep talking." } },
+    { t: { zh: "语音识别", en: "Speech to text" }, n: ["asr", "route"], e: ["asr-route"],
+      d: { zh: "这段话的 WAV 发给说说服务（Qwen3-ASR，可以在本机，也可以在局域网里另一台有显卡的电脑上），带着热词表识别，约 0.5 秒回来；连不上就用本机 Whisper 顶上。",
+           en: "The piece goes as a WAV to the shuoshuo server (Qwen3-ASR, on this PC or another GPU machine on your network), which recognizes it with your hotword list in about 0.5 s. If it cannot be reached, local Whisper takes over." } },
+    { t: { zh: "指令路由", en: "Route the command" }, n: ["route", "agent"], e: ["route-agent"],
+      d: { zh: "“确认、停、继续、关闭朗读、换成 Haiku”这类短句直接执行；其余的交给 Claude。Claude 正忙时作为补充指令插进去。",
+           en: "Short commands such as confirm, stop, continue, mute or switch to Haiku run directly; everything else goes to Claude. While Claude is busy, the sentence is added to its next step." } },
+    { t: { zh: "Claude 看屏幕", en: "Claude looks at the screen" }, n: ["agent", "api", "shot"], e: ["agent-api", "api-agent"],
+      d: { zh: "任务和一张 1280×720 截图发给你选的模型，截图上画着你的鼠标位置；新对话还会带上最近做过的事。Claude 回一批动作，或者先用 annotate 在屏幕上框出要说的东西。",
+           en: "The task and a 1280×720 screenshot, with your mouse position drawn on it, go to the model you picked; a new conversation also carries a short log of recent tasks. Claude replies with a batch of actions, or first uses annotate to mark what it is talking about." } },
+    { t: { zh: "执行动作", en: "Carry out the actions" }, n: ["agent", "exec", "desk"], e: ["agent-exec", "exec-desk"],
+      d: { zh: "坐标放大回物理像素。Claude 的橙色指针滑过去，一次 SendInput 完成“移过去、点击、移回来”，你的鼠标不受影响；中文用 Unicode 直接输入。",
+           en: "Coordinates are scaled back to physical pixels. Claude's orange pointer glides over, and one SendInput call moves, clicks and moves back, so your own mouse is undisturbed; text is typed as Unicode, so Chinese works with any input method." } },
+    { t: { zh: "自动截图，再来一轮", en: "Fresh screenshot, next round" }, n: ["desk", "shot", "agent", "api"], e: ["desk-shot", "shot-agent", "agent-api", "api-agent"],
+      d: { zh: "每批动作后等 0.4 秒截新图，直接放进结果里发回去，一直循环到 Claude 不再调用工具。截图里不会出现浮窗。",
+           en: "0.4 s after each batch a new screenshot is returned with the results, and the loop repeats until Claude stops calling tools. The on-screen overlays never appear in these screenshots." } },
+    { t: { zh: "回答、朗读、浮窗", en: "Answer, speak, show" }, n: ["agent", "panel", "hud", "vad"], e: ["agent-panel", "agent-hud", "mute"],
+      d: { zh: "下命令只回一句“好了”，问问题才展开回答。框选和说明画在屏幕画布上，回答显示在浮窗里并读出来；朗读期间麦克风暂停收音。这次任务记进本地日志。",
+           en: "A command gets a short \"done\"; a question gets a real answer. Boxes and notes are drawn on the screen canvas, the answer appears in the on-screen card and is read aloud, and the microphone pauses meanwhile. The task is added to the local log." } },
+  ];
+  const files = [
+    ["start.bat", { zh: "找 Python、建虚拟环境、按需补装依赖、检查 key，然后启动；加 --check 只做自检", en: "Finds Python, creates the virtual environment, installs dependencies when needed, checks the key, then starts; with --check it only runs the self-check" }],
+    ["run.py", { zh: "入口：启动服务，或者执行 --check", en: "Entry point: starts the server, or runs --check" }],
+    ["claude4dive/config.py", { zh: "从 .env 读设置；三个模型各自支持什么（fast mode、fallbacks、怎么关思考）和价格；自动查找说说的配置", en: "Settings from .env; what each model supports (fast mode, fallbacks, how to turn thinking off) and its price; finds the shuoshuo config" }],
+    ["claude4dive/server.py", { zh: "本地 Web 服务、WebSocket、事件 Hub、语音指令路由、端口检查、打开面板窗口", en: "Local web server, WebSocket, event hub, voice command router, port check, opens the panel window" }],
+    ["claude4dive/agent.py", { zh: "Claude 循环：系统提示、确认策略、按模型组请求参数、流式接收、执行动作、annotate、确认、停止、任务日志、用量统计", en: "The Claude loop: system prompt, confirmation policy, per-model request parameters, streaming, actions, annotate, confirmations, stopping, task log, usage" }],
+    ["claude4dive/computer.py", { zh: "17 种动作在 Windows 上的实现：截图、坐标换算、借用光标的原子点击、Unicode 打字、按键映射", en: "The 17 actions on Windows: screenshots, coordinate mapping, atomic clicks with a borrowed cursor, Unicode typing, key mapping" }],
+    ["claude4dive/voice.py", { zh: "收音、重采样、切句、等你说完再发、调说说识别（Whisper 备用）、朗读时静音", en: "Capture, resampling, sentence cutting, waiting for you to finish, shuoshuo recognition (Whisper as backup), muting while speaking" }],
+    ["claude4dive/overlay.py", { zh: "三层透明画布：标注、Claude 的指针、浮窗；Win32 分层窗口 + Pillow 绘制", en: "Three transparent layers: marks, Claude's pointer, on-screen card; Win32 layered windows drawn with Pillow" }],
+    ["claude4dive/hud.py", { zh: "把事件翻译成浮窗内容（第几步、在做什么、完成用时），到时间自动收起", en: "Turns events into card content (step, current action, time taken) and folds it away after a while" }],
+    ["claude4dive/hotkeys.py", { zh: "全局热键：双击 Esc 停止，Ctrl+Alt+Space 开关麦克风", en: "Global hotkeys: double Esc to stop, Ctrl+Alt+Space to toggle the microphone" }],
+    ["claude4dive/check.py", { zh: "用合成灰图把三个模型的各个模式各发一次，再检查说说服务", en: "Sends a synthetic grey image to each model and mode, then checks the shuoshuo server" }],
+    ["claude4dive/static/", { zh: "面板页面：Claude 视野、动作流、确认卡片、朗读、浏览器识别（备用）", en: "The panel: Claude's view, action feed, confirmation card, read-aloud, browser recognition (backup)" }],
+  ];
+
+  const root = document.documentElement;
+  const L = () => (root.dataset.lang === "en" ? "en" : "zh");
+  const svg = document.getElementById("arch");
+  const si = document.getElementById("si"), st = document.getElementById("st"), sd = document.getElementById("sd");
+  const prev = document.getElementById("prev"), next = document.getElementById("next"), dots = document.getElementById("dots");
+  const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  document.getElementById("sn").textContent = String(steps.length);
+  let cur = 0, whole = false;
+
+  function renderDots() {
+    dots.innerHTML = steps.map((s, i) => `<button type="button" data-i="${i}" aria-label="${esc((L() === "zh" ? `第 ${i + 1} 步：` : `Step ${i + 1}: `) + s.t[L()])}">${i + 1}</button>`).join("");
+  }
+  function show(i) {
+    whole = false;
+    cur = Math.max(0, Math.min(steps.length - 1, i));
+    const s = steps[cur];
+    svg.classList.add("dim");
+    svg.querySelectorAll(".on").forEach((el) => el.classList.remove("on"));
+    s.n.forEach((k) => document.getElementById("n-" + k)?.classList.add("on"));
+    s.e.forEach((k) => svg.querySelector(`.e[data-k="${k}"]`)?.classList.add("on"));
+    si.textContent = String(cur + 1);
+    st.textContent = s.t[L()];
+    sd.textContent = s.d[L()];
+    prev.disabled = cur === 0;
+    next.disabled = cur === steps.length - 1;
+    dots.querySelectorAll("button").forEach((b, j) => b.setAttribute("aria-current", String(j === cur)));
+  }
+  function showAll() {
+    whole = true;
+    svg.classList.remove("dim");
+    svg.querySelectorAll(".on").forEach((el) => el.classList.remove("on"));
+    st.textContent = L() === "zh" ? "全图" : "Everything";
+    sd.textContent = L() === "zh" ? "所有部分一起显示。点“下一步”或数字回到分步演示。" : "All parts at once. Press Next or a number to step through again.";
+  }
+  function renderFiles() {
+    document.getElementById("files-body").innerHTML = files.map(([f, d]) => `<tr><td><code>${esc(f)}</code></td><td>${esc(d[L()])}</td></tr>`).join("");
+  }
+  function setLang(lang) {
+    root.dataset.lang = lang;
+    root.lang = lang === "zh" ? "zh-CN" : "en";
+    try { localStorage.setItem("c4d-lang", lang); } catch (_) {}
+    renderDots(); renderFiles();
+    whole ? showAll() : show(cur);
+  }
+
+  prev.addEventListener("click", () => show(cur - 1));
+  next.addEventListener("click", () => show(cur + 1));
+  dots.addEventListener("click", (ev) => { const b = ev.target.closest("button"); if (b) show(Number(b.dataset.i)); });
+  document.getElementById("all").addEventListener("click", showAll);
+  document.getElementById("lang").addEventListener("click", () => setLang(L() === "zh" ? "en" : "zh"));
+  document.addEventListener("keydown", (ev) => {
+    if (ev.target.closest("input,textarea")) return;
+    if (ev.key === "ArrowRight") show(cur + 1);
+    if (ev.key === "ArrowLeft") show(cur - 1);
+  });
+  renderDots(); renderFiles();
+  let start = "";
+  try { start = new URLSearchParams(location.search).get("step") || ""; } catch (_) {}
+  start === "all" ? showAll() : show(Math.max(0, (parseInt(start, 10) || 1) - 1));
+
+  const copy = document.getElementById("copy");
+  copy.addEventListener("click", async () => {
+    const label = copy.innerHTML;
+    try { await navigator.clipboard.writeText(document.getElementById("code").textContent); copy.textContent = L() === "zh" ? "已复制" : "Copied"; }
+    catch (_) { copy.textContent = L() === "zh" ? "复制失败，请手动选择" : "Copy failed, select it by hand"; }
+    setTimeout(() => { copy.innerHTML = label; }, 1600);
+  });
+}
+</script>
+</body>
+</html>
