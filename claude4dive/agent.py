@@ -27,8 +27,13 @@ _PROMPT_HEAD = """You are Claude4dive, an assistant that operates the user's Win
 Speed matters. The user is watching and waiting:
 - Prefer the fastest reliable route: keyboard shortcuts, the Start menu search (press the Windows key, type the app name, press Enter), the browser address bar, direct URLs, and Ctrl+L / Ctrl+T / Alt+Tab.
 - When you are confident of the outcome, put several actions in one turn (for example: click a field, type, press Enter).
-- After every batch of actions, the last tool result already includes a fresh screenshot. Do not end a batch with wait or screenshot; wait only when something is visibly still loading. Use zoom to read small text instead of guessing.
+- After every batch of actions, a fresh screenshot is attached at the end. Do not end a batch with wait or screenshot; wait only when something is visibly still loading. Use zoom to read small text instead of guessing.
 - Coordinates are in the pixel space of the screenshots you receive.
+
+Screenshots and earlier references:
+- To keep you fast, you see only the newest screenshot, at the very end of the conversation (plus the result of a zoom you just made). Every screenshot and zoom is numbered. Where an earlier one was taken, the history keeps only a marker such as [screenshot #12].
+- Anything in the history that refers to an earlier image describes the screen as it was at that marker, not as it is now: the user's 如图, 这里, 这个 or 刚才那个, your own descriptions, and coordinates you used. Before acting on such a reference, find the thing again in the newest screenshot; if it has moved, use where it is now.
+- When the user asks about something that was on an earlier screen (刚才, 之前, 首页上那个…) and it is not on the screen now, do not say you cannot see it and do not navigate back: call view_screenshot with the number of the screenshot that showed it. You see it in the next step, together with the current screen.
 
 How to talk to the user. Your final reply appears in a small card on screen and is read aloud:
 - Commands (open, click, search, type, play, switch, close, scroll and so on): just do them, silently. Write nothing before, between or after routine actions: no "好的，我来…", no "我在地址栏输入…", no "已打开 B 站。" or "好了。" at the end. The user watches the screen and a status line already shows that the task finished, so any words are wasted time. When the result of your last actions is predictable (opening a site or app, typing, a shortcut, switching windows, scrolling), call done in the same turn as those actions, so the task ends without another look at the screen. Otherwise look at the result, fix what went wrong, and end with no text once it is right.
@@ -138,6 +143,21 @@ ANNOTATE_TOOL = {
     "eager_input_streaming": True,
 }
 
+VIEW_TOOL = {
+    "name": "view_screenshot",
+    "description": (
+        "Look again at an earlier screenshot or zoom, by the number in its marker in the history ([screenshot #N] "
+        "or [zoom #N]). It is shown to you in the next step only, together with the current screen. The last 40 "
+        "are kept."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {"number": {"type": "integer", "description": "The N in the marker."}},
+        "required": ["number"],
+        "additionalProperties": False,
+    },
+}
+
 DONE_TOOL = {
     "name": "done",
     "description": (
@@ -159,6 +179,13 @@ _ACK = re.compile(rf"^(好了|好的|好|ok|done|搞定了?|完成了?|已完成
 
 def is_ack(text: str) -> bool:
     return not text.strip() or bool(_ACK.match(text.strip()))
+
+
+# The request was a question, so the reply is the point.
+_QUESTION = re.compile(r"[？?]|吗|什么|啥|哪|怎么|多少|为什么|为啥|是不是|有没有|能不能|可不可以|如何|几[个点号次]")
+# A reply that reports a problem or asks something: always say it.
+_NOT_DONE = re.compile(r"[？?]|吗|不|没|无法|失败|但|不过|请|需要|要不要|找不到|错误|"
+                       r"can't|cannot|couldn't|unable|failed|but |not ", re.I)
 
 
 CONFIRM_TOOL = {
@@ -234,7 +261,7 @@ def build_params(model: str, mode_key: str, messages: list, own_cursor: bool = T
         model=model,
         max_tokens=32000,
         system=system_prompt(own_cursor, confirm),
-        tools=[COMPUTER_TOOLSET, CONFIRM_TOOL, ANNOTATE_TOOL, DONE_TOOL],
+        tools=[COMPUTER_TOOLSET, CONFIRM_TOOL, ANNOTATE_TOOL, VIEW_TOOL, DONE_TOOL],
         messages=messages,
         thinking=thinking,
         output_config={"effort": mode["effort"]},
@@ -323,6 +350,8 @@ class Agent:
         self._task_cost0 = 0.0
         self._first_token: Optional[float] = None
         self._done_called = False
+        self._acted = False  # this task changed something on screen (so a short reply is just "done")
+        self._reset_images()
 
     # ------------------------------------------------------------ public API
     @property
@@ -346,6 +375,7 @@ class Agent:
             self._task = {"ts": time.time(), "time": time.strftime("%Y-%m-%d %H:%M"), "asks": [text],
                           "typed": [], "confirms": [], "reply": None, "model": self.model}
             self._task_cost0 = self.usage["cost"]
+            self._acted = False
         self.emit({"type": "user", "text": text})
         self._start(text)
 
@@ -369,6 +399,7 @@ class Agent:
         self.messages = []
         self.pending = None
         self.pause_reason = None
+        self._reset_images()
         with self._steer_lock:
             self._steer.clear()
         self.usage = {k: 0 if k != "cost" else 0.0 for k in self.usage}
@@ -435,8 +466,10 @@ class Agent:
             spoken = (text or "") + "".join(late)
             lang = (" （用中文。如果是命令：直接做，不解说，做完不用回复。如果是问题：再好好回答。）"
                     if _CJK.search(spoken) else "")
+            self._cjk = bool(lang) or (self._cjk and not spoken)
+            self._zooms = []
             content.append({"type": "text", "text": f"Current screen. {where}{lang}"})
-            content.extend(self.computer.screenshot_blocks(mark_pointer=pointer))
+            content.extend(self._stash(self.computer.screenshot_blocks(mark_pointer=pointer)))
             self._append_user(content)
             self._loop()
         except anthropic.AuthenticationError:
@@ -502,7 +535,10 @@ class Agent:
             if response is None:  # stopped mid-stream; the partial turn is dropped
                 self.emit({"type": "notice", "text": "已停止。"})
                 return
-            self.messages.append({"role": "assistant", "content": response.content})
+            # Thinking blocks are bound to the exact history before them, and that history changes as old
+            # screenshots are swapped for markers, so they are not kept (removing all of them is allowed).
+            kept = [b for b in response.content if b.type not in ("thinking", "redacted_thinking")]
+            self.messages.append({"role": "assistant", "content": kept or [{"type": "text", "text": "（完成）"}]})
             self._account(response)
             self._log_turn(response, t0)
 
@@ -520,7 +556,7 @@ class Agent:
                 final = "".join(b.text for b in response.content if b.type == "text").strip()
                 if self._task is not None:
                     self._task["reply"] = final or "完成。"
-                if is_ack(final):  # a finished command: nothing worth saying
+                if self._quiet(final):  # a finished command: nothing worth saying
                     self.emit({"type": "final", "text": "", "silent": True})
                 else:
                     self.emit({"type": "final", "text": final})
@@ -578,8 +614,9 @@ class Agent:
         return self._client
 
     def _stream_turn(self):
-        params = build_params(self.model, self.mode, self.messages, own_cursor=self.computer.own_cursor,
+        params = build_params(self.model, self.mode, self._request_messages(), own_cursor=self.computer.own_cursor,
                               confirm=self.settings.confirm)
+        params.pop("cache_control", None)  # explicit breakpoints instead: see _request_messages
         try:
             return self._consume_stream(params)
         except anthropic.RateLimitError:
@@ -618,6 +655,8 @@ class Agent:
         interrupted: Optional[str] = None
         last_ok_computer: Optional[int] = None
         last_was_image = False
+        changed = False  # something that may change the screen ran after the last full screenshot
+        self._zooms = []
 
         for tu in tool_uses:
             is_computer = getattr(tu, "toolset_name", None) == "computer"
@@ -641,9 +680,13 @@ class Agent:
                     blocks = self.computer.run(tu.name, tu.input)
                     if tu.name == "type" and self._task is not None and params.get("text"):
                         self._task["typed"].append(str(params["text"])[:200])
-                    results.append(self._result(tu, blocks))
+                    results.append(self._result(tu, self._stash(blocks, "zoom" if tu.name == "zoom" else "screenshot")))
                     last_ok_computer = len(results) - 1
                     last_was_image = tu.name in ("screenshot", "zoom")
+                    if tu.name == "screenshot":
+                        changed = False
+                    elif tu.name not in READ_ONLY_ACTIONS:
+                        changed = self._acted = True
                 except Interrupted as e:
                     interrupted = e.reason
                     self.computer.release_all()
@@ -662,6 +705,18 @@ class Agent:
                            "input": tu.input if isinstance(tu.input, dict) else {}})
                 text, is_error = self._annotate(tu)
                 results.append(self._result(tu, text, is_error=is_error, computer=False))
+                last_was_image = False
+            elif tu.name == "view_screenshot":
+                n = (tu.input or {}).get("number") if isinstance(tu.input, dict) else None
+                shot = self._shots.get(n) if isinstance(n, int) else None
+                if shot is None:
+                    kept = f"#{min(self._shots)} to #{max(self._shots)}" if self._shots else "none"
+                    results.append(self._result(tu, f"Error: no image #{n} is kept (kept: {kept}).",
+                                                is_error=True, computer=False))
+                else:
+                    self._recalled.append((n, *shot))
+                    results.append(self._result(tu, f"Image #{n} is shown at the end of this message, before the "
+                                                    "current screen.", computer=False))
                 last_was_image = False
             elif tu.name == "done":
                 asked = any(t.name == "request_confirmation" for t in tool_uses)
@@ -697,13 +752,13 @@ class Agent:
         if self._done_called and (interrupted or failed):
             self._done_called = False
         if (not interrupted and not failed and not self._done_called and last_ok_computer is not None
-                and not last_was_image):
+                and (changed or not last_was_image)):
             if self.stop_event.wait(self.settings.settle):
                 interrupted = "stopped"
             else:
                 block = results[last_ok_computer]
                 block["content"].append({"type": "text", "text": "Screen after these actions:"})
-                block["content"].extend(self.computer.screenshot_blocks())
+                block["content"].extend(self._stash(self.computer.screenshot_blocks()))
         return results, interrupted
 
     def _annotate(self, tu) -> tuple[str, bool]:
@@ -787,6 +842,77 @@ class Agent:
             block["is_error"] = True
         return block
 
+    # ------------------------------------------------------------ screenshots
+    # The history keeps text only. Each image is replaced by a numbered marker where it was taken, and only the
+    # newest screenshot (plus this step's zooms and any image Claude asked to see again) is sent, at the very end
+    # of the request. Everything before it stays byte-identical between requests, so it is read from the prompt
+    # cache; only the newest turn and the image are new.
+    KEEP_SHOTS = 40
+
+    def _reset_images(self) -> None:
+        self._shot_no = 0
+        self._shots: dict[int, tuple[str, dict]] = {}  # number -> (kind, image block), the last KEEP_SHOTS
+        self._screen: Optional[tuple[int, str, dict]] = None  # the newest full screenshot
+        self._zooms: list[tuple[int, str, dict]] = []  # zooms from the latest step
+        self._recalled: list[tuple[int, str, dict]] = []  # images Claude asked to see again, for one request
+        self._last_mark: Optional[tuple[int, int]] = None  # where the previous request's cache breakpoint was
+        self._cjk = False
+
+    def _stash(self, blocks: list, kind: str = "screenshot") -> list:
+        out = []
+        for b in blocks:
+            if isinstance(b, dict) and b.get("type") == "image":
+                self._shot_no += 1
+                n = self._shot_no
+                self._shots[n] = (kind, b)
+                for old in [k for k in self._shots if k <= n - self.KEEP_SHOTS]:
+                    del self._shots[old]
+                if kind == "zoom":
+                    self._zooms.append((n, kind, b))
+                else:
+                    self._screen = (n, kind, b)
+                out.append({"type": "text", "text": f"[{kind} #{n}]"})
+            else:
+                out.append(b)
+        return out
+
+    def _request_messages(self) -> list[dict]:
+        """The stored history plus the images for this step, with two cache breakpoints."""
+        msgs = list(self.messages)
+        if not msgs or msgs[-1]["role"] != "user":
+            return msgs
+        end = (len(msgs) - 1, len(msgs[-1]["content"]) - 1)
+        for mi, bi in {end, self._last_mark} - {None}:
+            if mi < len(msgs) and bi < len(msgs[mi]["content"]) and isinstance(msgs[mi]["content"][bi], dict):
+                content = list(msgs[mi]["content"])
+                content[bi] = {**content[bi], "cache_control": {"type": "ephemeral"}}
+                msgs[mi] = {**msgs[mi], "content": content}
+        self._last_mark = end
+        tail: list[dict] = []
+        for n, kind, blk in self._recalled:
+            tail += [{"type": "text", "text": f"Earlier {kind} #{n}, as you asked. It is not the current screen."}, blk]
+        self._recalled = []
+        for n, kind, blk in self._zooms:
+            tail += [{"type": "text", "text": f"Zoom #{n}, from your last step:"}, blk]
+        if self._screen:
+            n, kind, blk = self._screen
+            note = (f"Screenshot #{n}: the screen now. It replaces every earlier screenshot; to look at one again, "
+                    f"call view_screenshot with its number instead of saying you cannot see it.")
+            if self._cjk:
+                note += " 回复用中文（页面是英文也一样）。"
+            tail += [{"type": "text", "text": note}, blk]
+        if tail:
+            msgs[-1] = {**msgs[-1], "content": list(msgs[-1]["content"]) + tail}
+        return msgs
+
+    def _quiet(self, final: str) -> bool:
+        """A command's closing words are not worth saying: the user watched it happen."""
+        if is_ack(final):
+            return True
+        asks = "".join(self._task["asks"]) if self._task else ""
+        return (self._acted and not _QUESTION.search(asks) and len(final.strip()) <= 60
+                and not _NOT_DONE.search(final))
+
     def _log_turn(self, response, t0: float) -> None:
         """One API round trip in the local log: how long it took, what Claude wrote and which tools it called."""
         u = response.usage
@@ -803,7 +929,8 @@ class Agent:
             text="".join(b.text for b in response.content if b.type == "text").strip(),
             notes=" ".join((getattr(b, "thinking", "") or "").strip() for b in response.content
                            if b.type == "thinking").strip(),
-            tools=tools, out=getattr(u, "output_tokens", 0), cache_read=getattr(u, "cache_read_input_tokens", 0),
+            tools=tools, inp=getattr(u, "input_tokens", 0), out=getattr(u, "output_tokens", 0),
+            cache_read=getattr(u, "cache_read_input_tokens", 0),
             cache_write=getattr(u, "cache_creation_input_tokens", 0), speed=getattr(u, "speed", None))
 
     def _account(self, response) -> None:

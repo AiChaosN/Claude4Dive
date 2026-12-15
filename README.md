@@ -20,6 +20,7 @@ On 2026/12/15 OpenAI released Skydive, which lets ChatGPT operate your computer 
 - **Does more, says less**: commands are carried out silently, with no "done" at the end; for predictable ones Claude ends in the same turn as its last action, skipping a round trip. Questions get a proper answer.
 - **Subtitles**: what you said, Claude's progress and its answer appear at the bottom centre of the screen in a framed box, like film subtitles.
 - **Sensible confirmations**: a clear request is carried out directly. It asks first when money is involved, when something is deleted permanently, for account and security settings, or when Claude wrote the content itself (for example a reply on your behalf).
+- **Stays fast in long sessions**: the history keeps text only. Each screenshot leaves a numbered marker, and only the newest one is sent, at the end, so everything before it comes from the prompt cache and the context stays around 10k tokens. Claude can call up an earlier screenshot by its number when you refer to "what was there before".
 - **Remembers what it did**: after a restart or a new conversation, "cancel the meeting you booked earlier" still finds the right one.
 
 The voice commands and the UI are in Chinese for now; typed instructions work in any language.
