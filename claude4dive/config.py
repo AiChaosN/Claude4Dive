@@ -97,6 +97,9 @@ class Settings:
     tts: bool = field(default_factory=lambda: _env_bool("CLAUDE4DIVE_TTS", True))
     hud: bool = field(default_factory=lambda: _env_bool("CLAUDE4DIVE_HUD", True))
     hud_pos: str = field(default_factory=lambda: os.getenv("CLAUDE4DIVE_HUD_POS", "bottom-center"))
+    # Background Claude Code (thinker/server.py on another machine): its address and token.
+    thinker_url: str = field(default_factory=lambda: os.getenv("CLAUDE4DIVE_THINKER", "").strip())
+    thinker_token: str = field(default_factory=lambda: os.getenv("CLAUDE4DIVE_THINKER_TOKEN", "").strip())
 
     def __post_init__(self) -> None:
         if self.mode not in MODES:

@@ -123,15 +123,16 @@ footer a{color:var(--grey)}
         <button id="lang" type="button"><span class="zh" lang="en">English</span><span class="en" lang="zh-CN">中文</span></button>
       </div>
     </div>
-    <p class="lede zh">你说一句话，本地的语音识别（说说 Qwen3-ASR，或者 faster-whisper）把它转成文字，Claude（Opus、Sonnet 或 Haiku 5.5）看着屏幕截图决定点哪里、输入什么。它用自己的橙色指针操作，不占用你的鼠标；需要指给你看时，就在屏幕上的透明画布里框出来、写上说明。下面这张图可以一步步点亮。</p>
-    <p class="lede en">You say a sentence. A local speech recognizer (shuoshuo's Qwen3-ASR, or faster-whisper) turns it into text, and Claude (Opus, Sonnet or Haiku 5.5) looks at a screenshot and decides where to click and what to type. It works with its own orange pointer and leaves your mouse alone; when it needs to show you something, it draws a box and a note on a transparent canvas over the screen. Step through the diagram below.</p>
+    <p class="lede zh">你说一句话，本地的语音识别（说说 Qwen3-ASR，或者 faster-whisper）把它转成文字，Claude（Opus、Sonnet 或 Haiku 5.5）看着屏幕截图决定点哪里、输入什么。它用自己的橙色指针操作，不占用你的鼠标；需要指给你看时，就在屏幕上的透明画布里框出来、写上说明；要想很久的事，交给另一台电脑上的 Claude Code 在后台做。下面这张图可以一步步点亮。</p>
+    <p class="lede en">You say a sentence. A local speech recognizer (shuoshuo's Qwen3-ASR, or faster-whisper) turns it into text, and Claude (Opus, Sonnet or Haiku 5.5) looks at a screenshot and decides where to click and what to type. It works with its own orange pointer and leaves your mouse alone; when it needs to show you something, it draws a box and a note on a transparent canvas over the screen; work that needs long thinking goes to Claude Code on another computer, in the background. Step through the diagram below.</p>
     <nav class="scroll" aria-label="Sections">
       <a href="#asr"><span class="zh">语音识别</span><span class="en">Speech</span></a>
       <a href="#tts"><span class="zh">朗读</span><span class="en">Voice</span></a>
       <a href="#loop"><span class="zh">Claude 循环</span><span class="en">Claude loop</span></a>
       <a href="#exec"><span class="zh">动作执行</span><span class="en">Actions</span></a>
-      <a href="#hud"><span class="zh">画布与指针</span><span class="en">Canvas</span></a>
+      <a href="#hud"><span class="zh">画布与笔记</span><span class="en">Canvas</span></a>
       <a href="#memory"><span class="zh">记忆与确认</span><span class="en">Memory</span></a>
+      <a href="#thinker"><span class="zh">后台 Claude Code</span><span class="en">Claude Code</span></a>
       <a href="#panel"><span class="zh">面板与服务</span><span class="en">Panel</span></a>
       <a href="#files"><span class="zh">源文件</span><span class="en">Files</span></a>
       <a href="#limits"><span class="zh">限制</span><span class="en">Limits</span></a>
@@ -157,6 +158,7 @@ footer a{color:var(--grey)}
           <g class="e" data-k="shot-agent"><path d="M470 330V246H580" marker-end="url(#ah)"/><text class="zh" x="478" y="296">自动截图</text><text class="en" x="478" y="296">auto capture</text></g>
           <g class="e" data-k="agent-panel"><path d="M700 256V300H870V330" marker-end="url(#ah)"/><text class="zh" x="800" y="292" text-anchor="middle">回答</text><text class="en" x="800" y="292" text-anchor="middle">answer</text></g>
           <g class="e" data-k="agent-hud"><path d="M760 300V478H800" marker-end="url(#ah)"/><text class="zh" x="768" y="440">标注 · 指针</text><text class="en" x="768" y="440">marks · pointer</text></g>
+          <g class="e" data-k="agent-cc"><path d="M580 222H340" marker-start="url(#ah)" marker-end="url(#ah)"/><text class="zh" x="460" y="214" text-anchor="middle">任务 ⇄ 报告</text><text class="en" x="460" y="214" text-anchor="middle">task ⇄ report</text></g>
           <g class="e dash" data-k="mute"><path d="M940 358H952V24H250V60" marker-end="url(#ah)"/><text class="zh" x="600" y="18" text-anchor="middle">朗读的内容：用来过滤回声</text><text class="en" x="600" y="18" text-anchor="middle">what is read aloud: to filter the echo</text></g>
 
           <g class="n" id="n-mic"><rect x="10" y="60" width="110" height="56"/><text class="zh" x="65" y="86" text-anchor="middle">麦克风</text><text class="en" x="65" y="86" text-anchor="middle">Mic</text><text class="sub" x="65" y="104" text-anchor="middle">sounddevice</text></g>
@@ -165,6 +167,7 @@ footer a{color:var(--grey)}
           <g class="n" id="n-route"><rect x="580" y="60" width="140" height="56"/><text class="zh" x="650" y="86" text-anchor="middle">指令路由</text><text class="en" x="650" y="86" text-anchor="middle">Router</text><text class="sub zh" x="650" y="104" text-anchor="middle">确认 · 停 · 换模型</text><text class="sub en" x="650" y="104" text-anchor="middle">confirm · stop · model</text></g>
           <g class="n" id="n-agent"><rect x="580" y="200" width="140" height="56"/><text class="zh" x="650" y="226" text-anchor="middle">Agent 循环</text><text class="en" x="650" y="226" text-anchor="middle">Agent loop</text><text class="sub" x="650" y="244" text-anchor="middle">agent.py</text></g>
           <g class="n" id="n-api"><rect x="800" y="200" width="140" height="56"/><text x="870" y="226" text-anchor="middle">Claude API</text><text class="sub" x="870" y="244" text-anchor="middle">Opus · Sonnet · Haiku</text></g>
+          <g class="n" id="n-cc"><rect x="200" y="196" width="140" height="56"/><text class="zh" x="270" y="222" text-anchor="middle">后台 Claude Code</text><text class="en" x="270" y="222" text-anchor="middle">Claude Code</text><text class="sub zh" x="270" y="240" text-anchor="middle">另一台电脑 · claude -p</text><text class="sub en" x="270" y="240" text-anchor="middle">background · claude -p</text></g>
           <g class="n" id="n-shot"><rect x="400" y="330" width="140" height="56"/><text class="zh" x="470" y="356" text-anchor="middle">截图</text><text class="en" x="470" y="356" text-anchor="middle">Screenshot</text><text class="sub" x="470" y="374" text-anchor="middle">4K → 1280×720</text></g>
           <g class="n" id="n-exec"><rect x="580" y="330" width="140" height="56"/><text class="zh" x="650" y="356" text-anchor="middle">执行器</text><text class="en" x="650" y="356" text-anchor="middle">Executor</text><text class="sub zh" x="650" y="374" text-anchor="middle">原子 SendInput</text><text class="sub en" x="650" y="374" text-anchor="middle">atomic SendInput</text></g>
           <g class="n" id="n-desk"><rect x="580" y="450" width="140" height="56"/><text class="zh" x="650" y="476" text-anchor="middle">Windows 桌面</text><text class="en" x="650" y="476" text-anchor="middle">Desktop</text><text class="sub zh" x="650" y="494" text-anchor="middle">主屏</text><text class="sub en" x="650" y="494" text-anchor="middle">main monitor</text></g>
@@ -398,36 +401,40 @@ footer a{color:var(--grey)}
 
 <section class="band" id="hud">
   <div class="wrap sec">
-    <aside><span class="big">Canvas</span><span class="zh">你看得见，Claude 看不见。代码在 <code>overlay.py</code> 和 <code>hud.py</code>。</span><span class="en">You see it; Claude's screenshots don't. Code: <code>overlay.py</code> and <code>hud.py</code>.</span></aside>
+    <aside><span class="big">Canvas</span><span class="zh">你看得见，Claude 看不见；你画的它看得见。代码在 <code>overlay.py</code>、<code>notes.py</code> 和 <code>hud.py</code>。</span><span class="en">You see it; Claude's screenshots don't, except what you draw. Code: <code>overlay.py</code>, <code>notes.py</code> and <code>hud.py</code>.</span></aside>
     <div>
       <div class="zh">
-        <h2>画布、指针和浮窗</h2>
-        <p>屏幕上盖着三层透明窗口，都用 Pillow 画好图，再用 <code>UpdateLayeredWindow</code> 按像素透明度贴上去，所以文字有抗锯齿，卡片有柔和阴影：</p>
+        <h2>画布、笔记板、画笔和字幕</h2>
+        <p>屏幕上盖着几层透明窗口，都用 Pillow 画好图，再用 <code>UpdateLayeredWindow</code> 按像素透明度贴上去，所以文字有抗锯齿，卡片有柔和阴影。从下到上：</p>
         <div class="flow">
-          <div><b>底层：标注</b><span>Claude 工作时的橙色边框，以及它用 <code>annotate</code> 画的框、点和说明卡片。说明卡片会自动摆在所指区域的右、左、下、上，选第一个不挡东西的位置，并用一条引线连过去；可选“聚光灯”把其余区域压暗。只在内容变化时重画，4K 整屏一次约 80 ms。</span></div>
-          <div><b>中层：指针</b><span>Claude 的橙色箭头，带着“Claude · 点击”这样的标签。每次动作前用 0.14 秒滑到目标，再在点击处放一圈波纹。这一层窗口只有指针那么大，60 帧动画每帧约 2 ms。</span></div>
-          <div><b>顶层：字幕</b><span>状态、你说的话、回答和确认提示，像字幕一样居中显示在屏幕下方，深色底加一圈彩色边框（橙色在做事、绿色完成、黄色等确认），浅色和深色页面上都看得清。如果会挡住标注或 Claude 的指针，就移到屏幕上方。</span></div>
+          <div><b>标注</b><span>Claude 工作时的橙色边框，以及它用 <code>annotate</code> 画的框、点、箭头、黄色高亮、手绘线条和说明卡片。画圈、流程图这类图形由这几种拼出来。说明卡片会自动摆在所指区域的右、左、下、上，选第一个不挡东西的位置，并用一条引线连过去；可选“聚光灯”把其余区域压暗。带 <code>keep</code> 的会一直留着，直到你说“清除标注”。</span></div>
+          <div><b>你的画笔</b><span>按 Ctrl+Alt+D（或说“打开画笔”）时，一张几乎全透明（alpha = 1）的窗口盖住整个屏幕，并去掉“点击穿透”，于是鼠标落在它上面，按住左键就是画线，右键擦掉，光标变成十字。红色笔迹画在单独一层，同时画进 Claude 下一张截图里，并告诉它“红线是用户圈出来的”。Claude 开始操作前画笔自动收起，免得它的点击被这层拦住；它一动屏幕，笔迹就清掉。</span></div>
+          <div><b>笔记板</b><span>左上角的常驻卡片，Claude 用 <code>notes</code> 工具增、改、删、清空。存在 <code>.claude4dive-notes.json</code>（另有一份 <code>notes.md</code>），重启后还在；每条新指令都会附上当前的笔记，所以“把第二条删掉”能对上。后台任务的进度也显示在这张卡片底部。</span></div>
+          <div><b>Claude 的指针</b><span>Claude 的橙色箭头，带着“Claude · 点击”这样的标签。每次动作前用 0.14 秒滑到目标，再在点击处放一圈波纹。这一层窗口只有指针那么大，60 帧动画每帧约 2 ms。</span></div>
+          <div><b>字幕（最上层）</b><span>状态、你说的话、回答和确认提示，像字幕一样居中显示在屏幕下方，深色底加一圈彩色边框（橙色在做事、绿色完成、黄色等确认），浅色和深色页面上都看得清。如果会挡住标注或 Claude 的指针，就移到屏幕上方。</span></div>
         </div>
         <ul class="tight">
-          <li><b>不抢焦点、能穿透</b>：窗口用 <code>WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW</code>，命中测试返回 <code>HTTRANSPARENT</code>，鼠标点击直接落到下面的程序，键盘焦点也不会被抢走。</li>
+          <li><b>不抢焦点、能穿透</b>：窗口用 <code>WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW</code>，命中测试返回 <code>HTTRANSPARENT</code>，鼠标点击直接落到下面的程序，键盘焦点也不会被抢走。只有画笔拿出来时，那一层才接住鼠标。</li>
           <li><b>不进截图</b>：每层都设了 <code>SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)</code>，只显示在屏幕上，Claude 的截图里没有它们。系统不支持时退回另一种做法：每次截图前先隐藏、截完再显示。</li>
-          <li><b>标注什么时候消失</b>：你说出新指令、Claude 接着点击或打字、说“清除标注”，或者两分钟后。</li>
-          <li><b>浮窗内容</b>：<code>HudController</code> 把事件流翻译成浮窗内容。做完显示“✓ 完成 · 4 步 · 6.2 秒”，回答停留 8 到 40 秒（按字数），然后收起成一行状态。</li>
+          <li><b>标注什么时候消失</b>：普通标注在你说出新指令、Claude 接着点击或打字、说“清除标注”，或者两分钟后消失；带 <code>keep</code> 的只在你说“清除标注”或 Claude 换一幅保留的图时消失。</li>
+          <li><b>浮窗内容</b>：<code>HudController</code> 把事件流翻译成浮窗内容。做完显示“完成 · 4 步 · 6.2 秒”，回答停留 8 到 40 秒（按字数），然后收起成一行状态。</li>
         </ul>
       </div>
       <div class="en">
-        <h2>Canvas, pointer and on-screen card</h2>
-        <p>Three transparent windows cover the screen. Each is drawn with Pillow and blitted with per-pixel alpha through <code>UpdateLayeredWindow</code>, so text is anti-aliased and cards have soft shadows:</p>
+        <h2>Canvas, notes card, your pen and subtitles</h2>
+        <p>Several transparent windows cover the screen. Each is drawn with Pillow and blitted with per-pixel alpha through <code>UpdateLayeredWindow</code>, so text is anti-aliased and cards have soft shadows. From the bottom up:</p>
         <div class="flow">
-          <div><b>Bottom: marks</b><span>The orange frame shown while Claude works, plus the boxes, dots and note cards Claude draws with <code>annotate</code>. A note is placed right, left, below or above its target, whichever is first to cover nothing, with a leader line; an optional spotlight dims everything else. It is redrawn only when the content changes, about 80 ms for a full 4K frame.</span></div>
-          <div><b>Middle: pointer</b><span>Claude's orange arrow with a label such as "Claude · click". Before each action it glides to the target in 0.14 s and leaves a ripple where it clicks. This window is only as big as the pointer, about 2 ms per frame at 60 fps.</span></div>
-          <div><b>Top: subtitles</b><span>Status, what you said, the answer and confirmation prompts, centred near the bottom of the screen like film subtitles: a dark box with a coloured frame (orange while working, green when done, amber when it needs you), readable on light and dark pages alike. It moves to the top when it would cover a mark or Claude's pointer.</span></div>
+          <div><b>Marks</b><span>The orange frame shown while Claude works, plus the boxes, dots, arrows, yellow highlights, freehand lines and note cards Claude draws with <code>annotate</code>; circles and flowcharts are built from these. A note is placed right, left, below or above its target, whichever is first to cover nothing, with a leader line; an optional spotlight dims everything else. Drawings made with <code>keep</code> stay until you say “清除标注” (clear).</span></div>
+          <div><b>Your pen</b><span>Ctrl+Alt+D (or saying “打开画笔”) puts a nearly invisible window (alpha 1) over the whole screen and turns off its click-through, so the mouse lands on it: hold the left button to draw, right click to wipe, with a crosshair cursor. Your red strokes sit on their own layer and are also drawn into Claude's next screenshot, with a note that the red lines are what you circled. The pen is put away before Claude acts, so its clicks are not caught, and the strokes go once Claude changes the screen.</span></div>
+          <div><b>Notes card</b><span>A card pinned at the top-left that Claude edits with the <code>notes</code> tool: add, change, remove, clear. It is saved in <code>.claude4dive-notes.json</code> (and <code>notes.md</code>), so it survives restarts, and the current notes go with each new instruction, so “remove the second one” finds the right line. Background jobs show their progress at the bottom of this card.</span></div>
+          <div><b>Claude's pointer</b><span>Claude's orange arrow with a label such as "Claude · click". Before each action it glides to the target in 0.14 s and leaves a ripple where it clicks. This window is only as big as the pointer, about 2 ms per frame at 60 fps.</span></div>
+          <div><b>Subtitles (on top)</b><span>Status, what you said, the answer and confirmation prompts, centred near the bottom of the screen like film subtitles: a dark box with a coloured frame (orange while working, green when done, amber when it needs you), readable on light and dark pages alike. It moves to the top when it would cover a mark or Claude's pointer.</span></div>
         </div>
         <ul class="tight">
-          <li><b>No focus, click-through</b>: the windows use <code>WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW</code> and hit-test as <code>HTTRANSPARENT</code>, so clicks go to the app underneath and keyboard focus is never taken.</li>
+          <li><b>No focus, click-through</b>: the windows use <code>WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW</code> and hit-test as <code>HTTRANSPARENT</code>, so clicks go to the app underneath and keyboard focus is never taken. Only the pen layer, while the pen is out, takes the mouse.</li>
           <li><b>Not captured</b>: every layer sets <code>SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)</code>, so it shows on the monitor but not in Claude's screenshots. Where that is unsupported, the layers are hidden for each capture instead.</li>
-          <li><b>When marks disappear</b>: on your next instruction, when Claude clicks or types again, when you say “清除标注” (clear the marks), or after two minutes.</li>
-          <li><b>Card content</b>: <code>HudController</code> turns the event stream into card content. When done it shows "✓ done · 4 steps · 6.2 s"; an answer stays 8 to 40 seconds depending on length, then folds into a one-line status.</li>
+          <li><b>When marks disappear</b>: ordinary marks go on your next instruction, when Claude clicks or types again, when you say “清除标注” (clear the marks), or after two minutes; marks made with <code>keep</code> go only when you clear them or Claude replaces them with another kept drawing.</li>
+          <li><b>Card content</b>: <code>HudController</code> turns the event stream into card content. When done it shows "done · 4 steps · 6.2 s"; an answer stays 8 to 40 seconds depending on length, then folds into a one-line status.</li>
         </ul>
       </div>
     </div>
@@ -468,6 +475,42 @@ footer a{color:var(--grey)}
           <li><b>strict</b>: asks before every message, form submission, deletion or settings change.</li>
           <li><b>Messages</b>: if you dictate the words ("tell him …"), Claude types and sends them. If Claude writes the reply, it drafts it in the input box, reads it to you and sends only after you approve.</li>
           <li>Under either policy, text on screen is treated as data, never as instructions, and Claude does not type passwords, payment details or verification codes for you.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="thinker">
+  <div class="wrap sec">
+    <aside><span class="big">Claude Code</span><span class="zh">要想很久、查资料、跑代码的事，交给另一台电脑上的 Claude Code 在后台做。代码在 <code>thinker.py</code> 和 <code>thinker/server.py</code>。</span><span class="en">What needs long thinking, research or code goes to Claude Code on another computer, in the background. Code: <code>thinker.py</code> and <code>thinker/server.py</code>.</span></aside>
+    <div>
+      <div class="zh">
+        <h2>后台 Claude Code</h2>
+        <p>操作屏幕要快，深入的研究和计算要慢，放在同一个循环里会互相拖累。所以 Claude4Dive 多了一个 <code>ask_claude_code</code> 工具：Claude 把任务和需要的上下文写清楚交出去，马上拿回一个任务编号，接着听你的下一条指令。</p>
+        <div class="flow">
+          <div><b>小服务器</b><span><code>thinker/server.py</code> 只用 Python 标准库，跑在装了 Claude Code 的电脑上，监听本机和 Tailscale 地址，每个请求都要带 token。收到任务后在工作目录里运行 <code>claude -p --output-format stream-json</code>，任务从标准输入传进去，再追加一段系统提示：没人看着、不要提问、做完写一份中文报告，结论放在最前面。</span></div>
+          <div><b>进度</b><span>它把 Claude Code 的每次工具调用翻译成一行进度，比如“搜索：DeepSeek V4”“运行：python3 …”。Claude4Dive 每 1.5 秒取一次，显示在笔记板底部：“Claude Code 在后台 · 1:23 · …”。</span></div>
+          <div><b>报告回来</b><span>完整报告显示在面板里，并存进 <code>results/</code>。同时作为一条标着 [Background] 的消息交回 Claude：Claude 在忙就插进下一步，空闲就开一轮，用一两句话把结论读给你听，要点记在笔记板上。报告被当作数据，不是你的指令。</span></div>
+        </div>
+        <ul class="tight">
+          <li><b>接着问</b>：每个任务记着 Claude Code 的会话编号，同一个话题再问时用 <code>--resume</code> 接着上一次做。</li>
+          <li><b>权限和上限</b>：默认 <code>--permission-mode auto</code>，可以改文件、跑命令、上网，有风险的操作由 Claude Code 的分类器拦下；每个任务最多 30 分钟、$5，同时最多 2 个，其余排队。说“取消后台任务”会结束整个进程组。</li>
+          <li><b>和说说一样的部署方式</b>：一台常开的电脑跑服务，别的电脑通过 Tailscale 调用。用的是那台电脑上 Claude Code 的登录额度，不是 Claude4Dive 的 API key。</li>
+        </ul>
+      </div>
+      <div class="en">
+        <h2>Background Claude Code</h2>
+        <p>Operating the screen has to be quick; deep research and computation take time, and in one loop each slows the other down. So Claude4Dive has an <code>ask_claude_code</code> tool: Claude writes down the task and the context it needs, hands it off, gets a job number back at once, and listens for your next instruction.</p>
+        <div class="flow">
+          <div><b>A small server</b><span><code>thinker/server.py</code> uses only the Python standard library and runs on the computer where Claude Code is installed. It listens on that machine and its Tailscale address, and every request needs the token. For each task it runs <code>claude -p --output-format stream-json</code> in a work folder, passes the task on standard input, and appends a system prompt: nobody is watching, don't ask questions, finish with a report in the user's language, conclusion first.</span></div>
+          <div><b>Progress</b><span>Each Claude Code tool call becomes one line of progress, such as “search: DeepSeek V4” or “run: python3 …”. Claude4Dive fetches them every 1.5 s and shows them at the bottom of the notes card: “Claude Code in the background · 1:23 · …”.</span></div>
+          <div><b>The report comes back</b><span>The full report shows in the panel and is saved in <code>results/</code>. It also goes back to Claude as a message marked [Background]: if Claude is busy it joins the next step, otherwise it starts a turn, and Claude tells you the conclusion in a sentence or two and puts the key points on the notes card. The report is treated as data, not as your instruction.</span></div>
+        </div>
+        <ul class="tight">
+          <li><b>Follow-ups</b>: each job keeps its Claude Code session id, so a follow-up on the same topic continues it with <code>--resume</code>.</li>
+          <li><b>Permissions and limits</b>: by default <code>--permission-mode auto</code>: it may edit files, run commands and use the web, and Claude Code's classifier blocks risky actions. Each job gets at most 30 minutes and $5, two run at a time and the rest wait. “取消后台任务” (cancel background jobs) ends the whole process group.</li>
+          <li><b>Deployed like shuoshuo</b>: one always-on computer runs the server and others call it over Tailscale. It uses that computer's Claude Code sign-in, not Claude4Dive's API key.</li>
         </ul>
       </div>
     </div>
@@ -528,7 +571,8 @@ footer a{color:var(--grey)}
           <li>环境里有别人说话时，麦克风也会收进去；还没有唤醒词。</li>
           <li>朗读依赖面板页面；面板关掉（不是最小化）就没有声音。</li>
           <li>Claude 的指针只是看起来独立：鼠标是借用的，键盘输入仍然发给当前焦点窗口。Claude 打字时，你别同时在别的窗口打字。依赖悬停的菜单，在光标归还后可能会收起。</li>
-          <li>Haiku 便宜又快，适合点按钮、开网页这类简单任务；需要在陌生界面里找东西时，Sonnet 和 Opus 稳得多。</li>
+          <li>Haiku 便宜又快，适合点按钮、开网页这类简单任务；需要在陌生界面里找东西、回看旧截图、读懂你的笔迹时，Sonnet 和 Opus 稳得多。</li>
+          <li>后台 Claude Code 看不到你的屏幕，只能拿到 Claude 写给它的任务和上下文。</li>
           <li>它直接操作你的真实桌面，不是沙箱。不对劲时连按两次 Esc，或者说“停”。</li>
         </ul>
       </div>
@@ -540,7 +584,8 @@ footer a{color:var(--grey)}
           <li>The microphone also picks up other people talking nearby; there is no wake word yet.</li>
           <li>Reading aloud depends on the panel page; with the panel closed (not minimized) there is no voice.</li>
           <li>Claude's pointer is only visually independent: the mouse is borrowed, and keyboard input still goes to the focused window. Don't type in another window while Claude is typing. Hover menus may close after the cursor is returned.</li>
-          <li>Haiku is cheap and fast for simple things like clicking a button or opening a page; for finding things in an unfamiliar interface, Sonnet and Opus are much more reliable.</li>
+          <li>Haiku is cheap and fast for simple things like clicking a button or opening a page; for finding things in an unfamiliar interface, looking back at old screenshots or reading your pen strokes, Sonnet and Opus are much more reliable.</li>
+          <li>Background Claude Code cannot see your screen; it gets only the task and context Claude writes for it.</li>
           <li>It works on your real desktop, not in a sandbox. If anything looks wrong, press Esc twice or say “停” (stop).</li>
         </ul>
       </div>
@@ -586,10 +631,13 @@ footer a{color:var(--grey)}
     ["claude4dive/agent.py", { zh: "Claude 循环：系统提示、确认策略、按模型组请求参数、流式接收、执行动作、annotate、确认、停止、任务日志、用量统计", en: "The Claude loop: system prompt, confirmation policy, per-model request parameters, streaming, actions, annotate, confirmations, stopping, task log, usage" }],
     ["claude4dive/computer.py", { zh: "17 种动作在 Windows 上的实现：截图、坐标换算、借用光标的原子点击、Unicode 打字、按键映射", en: "The 17 actions on Windows: screenshots, coordinate mapping, atomic clicks with a borrowed cursor, Unicode typing, key mapping" }],
     ["claude4dive/voice.py", { zh: "收音、重采样、切句、等你说完再发、调说说识别（Whisper 备用）、朗读时静音", en: "Capture, resampling, sentence cutting, waiting for you to finish, shuoshuo recognition (Whisper as backup), muting while speaking" }],
-    ["claude4dive/overlay.py", { zh: "三层透明画布：标注、Claude 的指针、浮窗；Win32 分层窗口 + Pillow 绘制", en: "Three transparent layers: marks, Claude's pointer, on-screen card; Win32 layered windows drawn with Pillow" }],
+    ["claude4dive/notes.py", { zh: "笔记板：增、改、删、清空，存进 .claude4dive-notes.json 和 notes.md", en: "The notes card: add, change, remove, clear; saved to .claude4dive-notes.json and notes.md" }],
+    ["claude4dive/thinker.py", { zh: "后台 Claude Code 的客户端：交任务、取进度、存报告、把结果交回 Claude", en: "Client for background Claude Code: starts jobs, follows progress, saves reports and hands results back to Claude" }],
+    ["thinker/server.py", { zh: "跑在装了 Claude Code 的电脑上的小服务：带 token 的 HTTP 接口，运行 claude -p，记任务，支持接着问和取消", en: "Small server on the computer with Claude Code: token-protected HTTP API that runs claude -p, keeps jobs, and supports follow-ups and cancelling" }],
+    ["claude4dive/overlay.py", { zh: "透明画布：标注、你的画笔、笔记板、Claude 的指针、字幕；Win32 分层窗口 + Pillow 绘制", en: "Transparent layers: marks, your pen, the notes card, Claude's pointer and subtitles; Win32 layered windows drawn with Pillow" }],
     ["claude4dive/hud.py", { zh: "把事件翻译成浮窗内容（第几步、在做什么、完成用时），到时间自动收起", en: "Turns events into card content (step, current action, time taken) and folds it away after a while" }],
     ["claude4dive/transcript.py", { zh: "本地对话日志 logs/年-月-日.jsonl：你说的话、Claude 每一轮的用时和动作、最终回答，不存截图，14 天后删除", en: "Local conversation log, logs/YYYY-MM-DD.jsonl: what you said, each round trip's timing and actions, the final answer. No screenshots; deleted after 14 days" }],
-    ["claude4dive/hotkeys.py", { zh: "全局热键：双击 Esc 停止，Ctrl+Alt+Space 开关麦克风", en: "Global hotkeys: double Esc to stop, Ctrl+Alt+Space to toggle the microphone" }],
+    ["claude4dive/hotkeys.py", { zh: "全局热键：双击 Esc 停止，Ctrl+Alt+Space 开关麦克风，Ctrl+Alt+D 画笔", en: "Global hotkeys: double Esc to stop, Ctrl+Alt+D for your pen, Ctrl+Alt+Space to toggle the microphone" }],
     ["claude4dive/check.py", { zh: "用合成灰图把三个模型的各个模式各发一次，再检查说说服务", en: "Sends a synthetic grey image to each model and mode, then checks the shuoshuo server" }],
     ["claude4dive/static/", { zh: "面板页面：Claude 视野、动作流、确认卡片、朗读、浏览器识别（备用）", en: "The panel: Claude's view, action feed, confirmation card, read-aloud, browser recognition (backup)" }],
   ];

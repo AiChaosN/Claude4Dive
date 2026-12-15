@@ -24,6 +24,8 @@ from .config import MODELS, MODES, ROOT, Settings, find_shuoshuo
 from .hotkeys import Hotkeys
 from .hud import HudController
 from .overlay import Overlay
+from .notes import Notes
+from .thinker import Thinker
 from . import transcript
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -108,6 +110,8 @@ computer: WindowsComputer | None = None
 agent: Agent | None = None
 voice = None  # VoiceListener when local speech recognition is available
 overlay: Overlay | None = None
+notes: Notes | None = None
+thinker: Thinker | None = None
 tts_on = settings.tts
 
 
@@ -147,7 +151,13 @@ TTS_ON = re.compile(r"^(打开|开启|恢复)(朗读|语音播报)$")
 HUD_OFF = re.compile(r"^(关闭|关掉|隐藏)(浮窗|悬浮窗)$")
 HUD_ON = re.compile(r"^(打开|开启|显示)(浮窗|悬浮窗)$")
 MIC_OFF = re.compile(r"^(关闭|关掉)(麦克风|语音)$|^别听了$")
-CLEAR_MARKS = re.compile(r"^(清除|清掉|擦掉|去掉|关掉|关闭)(标注|标记|框|画的)$")
+CLEAR_MARKS = re.compile(r"^(清除|清掉|擦掉|去掉|关掉|关闭|清空)(标注|标记|框|画的|画的东西|屏幕|画布)$")
+PEN_ON = re.compile(r"^(打开|开启|拿出|用)?画笔$|^我(要|来)画$")
+PEN_OFF = re.compile(r"^(关闭|关掉|收起|放下)画笔$")
+NOTES_CLEAR = re.compile(r"^(清空|清除|删掉|删除)(所有)?笔记$")
+NOTES_HIDE = re.compile(r"^(隐藏|关闭|关掉|收起)笔记(板|卡片)?$")
+NOTES_SHOW = re.compile(r"^(显示|打开|展开)笔记(板|卡片)?$")
+JOBS_CANCEL = re.compile(r"^(取消|停止|停掉|关掉)(所有)?后台(的)?(任务|Claude ?Code)?$", re.I)
 _MODEL_ALIASES = {
     "haiku": "claude-haiku-5-5", "海酷": "claude-haiku-5-5", "嗨酷": "claude-haiku-5-5", "海库": "claude-haiku-5-5",
     "哈库": "claude-haiku-5-5", "嗨库": "claude-haiku-5-5", "哈酷": "claude-haiku-5-5",
@@ -169,6 +179,25 @@ def set_tts(on: bool) -> None:
     global tts_on
     tts_on = bool(on)
     hub.emit({"type": "tts_state", "on": tts_on})
+
+
+def set_pen(on) -> None:
+    """Your pen: on=None toggles. Not while Claude works, since the pen would catch its clicks."""
+    if overlay is None:
+        hub.emit({"type": "notice", "text": "画笔需要屏幕浮层，这台电脑上没有打开。"})
+        return
+    on = (not overlay.pen_on) if on is None else bool(on)
+    if on and agent is not None and agent.running:
+        hub.emit({"type": "notice", "text": "Claude 正在操作，先等它做完（或双击 Esc 停下）再画。"})
+        return
+    if on != overlay.pen_on:
+        overlay.set_pen(on)
+
+
+def _on_pen(on: bool) -> None:
+    hub.emit({"type": "pen", "on": on})
+    hub.emit({"type": "notice", "text": "画笔已打开：按住左键画，右键擦掉，Esc 或 Ctrl+Alt+D 收起。画完直接说话问。"
+              if on else "画笔已收起，画的内容会留着给 Claude 看。"})
 
 
 def set_hud(on: bool) -> None:
@@ -213,8 +242,16 @@ def route_text(text: str, source: str = "voice") -> None:
         return
     if CLEAR_MARKS.match(bare):
         if overlay is not None:
-            overlay.clear_annotations()
-        hub.emit({"type": "notice", "text": "已清除标注。"})
+            overlay.clear_annotations(everything=True)
+        hub.emit({"type": "notice", "text": "已清除标注和画笔。"})
+        return
+    if NOTES_CLEAR.match(bare) and notes is not None:
+        notes.clear()
+        hub.emit({"type": "notice", "text": "笔记已清空。"})
+        return
+    if JOBS_CANCEL.match(bare):
+        n = thinker.cancel_all() if thinker is not None else 0
+        hub.emit({"type": "notice", "text": f"已取消 {n} 个后台任务。" if n else "没有正在运行的后台任务。"})
         return
     for pattern, action, note in (
         (TTS_OFF, lambda: set_tts(False), "已关闭朗读。"),
@@ -222,10 +259,15 @@ def route_text(text: str, source: str = "voice") -> None:
         (HUD_OFF, lambda: set_hud(False), "已隐藏浮窗。"),
         (HUD_ON, lambda: set_hud(True), "已显示浮窗。"),
         (MIC_OFF, lambda: voice and voice.set_enabled(False), "麦克风已关闭，按 Ctrl+Alt+Space 重新打开。"),
+        (PEN_ON, lambda: set_pen(True), ""),
+        (PEN_OFF, lambda: set_pen(False), ""),
+        (NOTES_HIDE, lambda: overlay and overlay.set_notes_visible(False), "笔记已隐藏，说“显示笔记”再打开。"),
+        (NOTES_SHOW, lambda: overlay and overlay.set_notes_visible(True), "已显示笔记。"),
     ):
         if pattern.match(bare):
             action()
-            hub.emit({"type": "notice", "text": note})
+            if note:
+                hub.emit({"type": "notice", "text": note})
             return
     agent.submit(text)
 
@@ -327,7 +369,7 @@ def _start_voice() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global computer, agent, overlay
+    global computer, agent, overlay, notes, thinker
     hub.loop = asyncio.get_running_loop()
     hub.queue = asyncio.Queue()
     pump = asyncio.create_task(hub.pump())
@@ -347,6 +389,22 @@ async def lifespan(app: FastAPI):
     computer.overlay = overlay if settings.overlay else None
     hub.hud = HudController(overlay)
     agent = Agent(computer, settings, hub.emit, overlay=overlay)
+    notes = Notes(on_change=lambda title, items: overlay and overlay.notes(title, items))
+    agent.notes = notes
+    if overlay is not None:
+        overlay.on_pen = _on_pen
+        overlay.notes(notes.title, notes.items)
+    if settings.thinker_url:
+        thinker = Thinker(settings.thinker_url, settings.thinker_token, hub.emit,
+                          deliver=lambda text, label: agent.submit(text, label=label),
+                          board=lambda lines: overlay and overlay.board_jobs(lines))
+        agent.thinker = thinker
+
+        def check_thinker() -> None:
+            problem = thinker.check()
+            print(f"  [thinker] {'后台 Claude Code 可用' if not problem else '后台 Claude Code 连不上：' + problem}"
+                  f" · {settings.thinker_url}")
+        threading.Thread(target=check_thinker, daemon=True).start()
     saved = _load_state()
     if saved.get("model") in MODELS:  # what you last picked in the panel wins over .env
         agent.model = saved["model"]
@@ -364,7 +422,8 @@ async def lifespan(app: FastAPI):
         else:
             hub.emit({"type": "toggle_mic"})
 
-    Hotkeys(double_esc, toggle_mic, computer.is_injecting).start()
+    Hotkeys(double_esc, toggle_mic, computer.is_injecting, on_pen=set_pen,
+            pen_on=lambda: bool(overlay and overlay.pen_on)).start()
 
     url = f"http://127.0.0.1:{settings.port}/"
     print(f"\n  Claude4dive 已启动: {url}")
@@ -375,7 +434,7 @@ async def lifespan(app: FastAPI):
           f"浮窗 {'开' if overlay and settings.hud else '关'}"
           f"{'（不进截图）' if overlay and overlay.capture_safe else ''} · "
           f"{'Claude 用自己的指针，不动你的鼠标' if computer.own_cursor else 'Claude 用你的鼠标，动鼠标会暂停'}")
-    print("  双击 Esc 停止 · Ctrl+Alt+Space 开关麦克风 · 关闭此窗口即退出\n")
+    print("  双击 Esc 停止 · Ctrl+Alt+Space 开关麦克风 · Ctrl+Alt+D 画笔 · 关闭此窗口即退出\n")
     if settings.open_panel:
         threading.Timer(0.6, _open_panel, args=(url,)).start()
     try:

@@ -205,3 +205,12 @@ textarea::placeholder { color: var(--faint); }
 #model:hover, #model:focus-visible { border-color: var(--line); color: var(--text); outline: none; }
 #model option { background: var(--surface); color: var(--text); }
 .modes button:disabled { opacity: 0.35; cursor: default; }
+
+/* background Claude Code report */
+.job { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px;
+  padding: 8px 10px; background: var(--surface-2); }
+.job .q { font-size: 12px; color: var(--accent); margin-bottom: 2px; }
+.job .what { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+.job .report { white-space: pre-wrap; line-height: 1.5; user-select: text; }
+.job .verdict, .job .path { font-size: 11.5px; color: var(--muted); margin-top: 6px; word-break: break-all; }
+.msg.user.bg { opacity: .85; }

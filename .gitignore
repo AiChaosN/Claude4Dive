@@ -2,6 +2,9 @@
 .env
 .claude4dive-state.json
 .claude4dive-history.jsonl
+.claude4dive-notes.json
+notes.md
+results/
 .panel-profile/
 
 # environments, models, caches

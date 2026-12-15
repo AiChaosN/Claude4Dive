@@ -1,8 +1,9 @@
 """`python run.py --check`: one cheap request with a synthetic screenshot, plus the speech server.
 
 Verifies the API key, that each model accepts every parameter the agent sends,
-and that the 说说 recognition server answers with the configured token (half a
-second of silence is sent). It does not look at or touch the real screen, and does
+that the 说说 recognition server answers with the configured token (half a
+second of silence is sent), and that the background Claude Code server, when set, accepts the token
+(no job is started). It does not look at or touch the real screen, and does
 not open the microphone.
 """
 from __future__ import annotations
@@ -23,7 +24,24 @@ def main() -> int:
     settings = Settings()
     api = _check_api(settings)
     voice = _check_voice(settings)
-    return api or voice
+    think = _check_thinker(settings)
+    return api or voice or think
+
+
+def _check_thinker(settings: Settings) -> int:
+    if not settings.thinker_url:
+        print("INFO  没设后台 Claude Code（CLAUDE4DIVE_THINKER），ask_claude_code 不可用")
+        return 0
+    from .thinker import Thinker
+
+    t0 = time.perf_counter()
+    problem = Thinker(settings.thinker_url, settings.thinker_token, emit=lambda m: None,
+                      deliver=lambda a, b: None, board=lambda lines: None).check()
+    if problem:
+        print(f"FAIL  后台 Claude Code {settings.thinker_url}：{problem}")
+        return 1
+    print(f"OK    后台 Claude Code {settings.thinker_url}  {1000 * (time.perf_counter() - t0):.0f} ms")
+    return 0
 
 
 def _check_voice(settings: Settings) -> int:

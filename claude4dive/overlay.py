@@ -56,7 +56,10 @@ SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
 HWND_TOPMOST = wintypes.HWND(-1)
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
 WM_NCHITTEST, WM_MOUSEACTIVATE, WM_APP = 0x0084, 0x0021, 0x8000
-HTTRANSPARENT, MA_NOACTIVATE = -1, 3
+WM_SETCURSOR, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN = 0x0020, 0x0200, 0x0201, 0x0202, 0x0204
+HTTRANSPARENT, HTCLIENT, MA_NOACTIVATE = -1, 1, 3
+GWL_EXSTYLE, IDC_CROSS = -20, 32515
+INK = (235, 64, 52)  # the user's pen
 PM_REMOVE, QS_ALLINPUT = 0x0001, 0x04FF
 ULW_ALPHA, AC_SRC_ALPHA = 0x02, 0x01
 
@@ -121,6 +124,14 @@ _sig(_g32.SelectObject, [wintypes.HDC, wintypes.HGDIOBJ], wintypes.HGDIOBJ)
 _sig(_g32.DeleteObject, [wintypes.HGDIOBJ])
 _sig(_g32.DeleteDC, [wintypes.HDC])
 _sig(_k32.GetModuleHandleW, [wintypes.LPCWSTR], wintypes.HMODULE)
+_GetLong = getattr(_u32, "GetWindowLongPtrW", _u32.GetWindowLongW)
+_SetLong = getattr(_u32, "SetWindowLongPtrW", _u32.SetWindowLongW)
+_sig(_GetLong, [wintypes.HWND, ctypes.c_int], ctypes.c_ssize_t)
+_sig(_SetLong, [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t], ctypes.c_ssize_t)
+_sig(_u32.SetCapture, [wintypes.HWND], wintypes.HWND)
+_sig(_u32.ReleaseCapture, [])
+_sig(_u32.LoadCursorW, [wintypes.HINSTANCE, ctypes.c_void_p], wintypes.HANDLE)
+_sig(_u32.SetCursor, [wintypes.HANDLE], wintypes.HANDLE)
 
 
 def _monitor_info(x: int, y: int) -> tuple[tuple[int, int, int, int], float]:
@@ -142,7 +153,14 @@ def _monitor_info(x: int, y: int) -> tuple[tuple[int, int, int, int], float]:
     return work, max(1.0, scale)
 
 
+_PEN: dict = {"hwnd": None, "handler": None}  # the window that catches the mouse in pen mode
+
+
 def _wndproc(hwnd, msg, wparam, lparam):
+    if _PEN["handler"] is not None and hwnd == _PEN["hwnd"]:
+        r = _PEN["handler"](hwnd, msg, lparam)
+        if r is not None:
+            return r
     if msg == WM_NCHITTEST:
         return HTTRANSPARENT
     if msg == WM_MOUSEACTIVATE:
@@ -207,6 +225,10 @@ class _Layer:
 
     def raise_top(self) -> None:
         _u32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+
+    def set_click_through(self, on: bool) -> None:
+        ex = _GetLong(self.hwnd, GWL_EXSTYLE)
+        _SetLong(self.hwnd, GWL_EXSTYLE, (ex | WS_EX_TRANSPARENT) if on else (ex & ~WS_EX_TRANSPARENT))
 
 
 def _update_layered(hwnd, img: Image.Image, x: int, y: int) -> None:
@@ -303,7 +325,7 @@ def _rounded_mask(w: int, h: int, r: float, ss: int = 3) -> Image.Image:
 def _shadowed(w: int, h: int, r: float, s: float, fill=CARD_BG, border=(255, 255, 255, 28),
               border_w: float = 1.0) -> tuple[Image.Image, int]:
     """A card background with a soft drop shadow. Returns (image, margin around the card)."""
-    m = round(16 * s)
+    m = round(30 * s)  # room for the blur below the card, which is shifted down
     img = Image.new("RGBA", (w + 2 * m, h + 2 * m), (0, 0, 0, 0))
     sh = Image.new("L", img.size, 0)
     ImageDraw.Draw(sh).rounded_rectangle((m, m + round(5 * s), m + w, m + h + round(5 * s)), radius=r, fill=110)
@@ -387,6 +409,68 @@ def subtitle_image(v: dict, s: float, screen_w: int) -> tuple[Image.Image, int, 
     return img, m, w, h
 
 
+# ----------------------------------------------------------------- notes board
+NOTES_MAX_SHOWN = 12
+
+
+def notes_image(title: str, items: list[str], s: float, jobs: Optional[list[str]] = None
+                ) -> tuple[Image.Image, int, int, int]:
+    """The pinned notes card, with background jobs at the bottom.
+    Returns (image, shadow margin, card width, card height)."""
+    jobs = jobs or []
+    width = round(380 * s)
+    pad_x, pad_y = round(16 * s), round(12 * s)
+    inner = width - 2 * pad_x
+    tf, f, nf = _font(13 * s, bold=True), _font(15 * s), _font(15 * s, bold=True)
+    rows: list[tuple[str, str, int]] = []  # (number, text, gap above)
+    shown = items[-NOTES_MAX_SHOWN:]
+    first = len(items) - len(shown) + 1
+    num_w = math.ceil(nf.getlength(f"{len(items)}."))+ round(6 * s)
+    for i, item in enumerate(shown):
+        for j, line in enumerate(_wrap(item, f, inner - num_w, max_lines=4)):
+            rows.append((f"{first + i}." if j == 0 else "", line, round(6 * s) if j == 0 and i else 0))
+    lh = round(sum(f.getmetrics()) * 1.3)
+    th = round(sum(tf.getmetrics()) * 1.4) if items else 0
+    more = len(items) - len(shown)
+    jf = _font(13.5 * s)
+    jlh = round(sum(jf.getmetrics()) * 1.35)
+    job_lines: list[tuple[str, bool]] = []  # (text, is headline)
+    for j in jobs[:3]:
+        head, _, detail = j.partition("\n")
+        job_lines += [(ln, True) for ln in _wrap(head, jf, inner - round(18 * s), max_lines=1)]
+        job_lines += [(ln, False) for ln in _wrap(detail, jf, inner - round(18 * s), max_lines=1)]
+    jh = (round(10 * s) if items else 0) + jlh * len(job_lines)
+    h = 2 * pad_y + th + sum(lh + g for _, _, g in rows) + (lh if more else 0) + (jh if job_lines else 0)
+    img, m = _shadowed(width, h, round(12 * s), s, border=ACCENT + (200,), border_w=1.6)
+    d = ImageDraw.Draw(img)
+    if items:
+        d.text((m + pad_x, m + pad_y), title or "笔记", font=tf, fill=ACCENT + (255,))
+    y = m + pad_y + th
+    if more:
+        d.text((m + pad_x, y), f"（前面还有 {more} 条）", font=_font(13 * s), fill=MUTED)
+        y += lh
+    for num, line, gap in rows:
+        y += gap
+        if num:
+            d.text((m + pad_x, y), num, font=nf, fill=ACCENT + (255,))
+        d.text((m + pad_x + num_w, y), line, font=f, fill=TEXT)
+        y += lh
+    if job_lines:
+        if items:
+            y += round(4 * s)
+            d.line((m + pad_x, y, m + width - pad_x, y), fill=(255, 255, 255, 40), width=1)
+            y += round(6 * s)
+        dot = round(4 * s)
+        for line, head in job_lines:
+            d.text((m + pad_x + round(18 * s), y), line, font=jf, fill=TEXT if head else MUTED)
+            if head:
+                cy = y + jlh // 2 - round(2 * s)
+                d.ellipse((m + pad_x + 2 * dot - dot, cy - dot, m + pad_x + 2 * dot + dot, cy + dot),
+                          fill=TONES["busy"] + (255,))
+            y += jlh
+    return img, m, width, h
+
+
 # ----------------------------------------------------------------- overlay
 class Overlay:
     def __init__(self, left: int, top: int, width: int, height: int, hud: bool = True,
@@ -397,6 +481,12 @@ class Overlay:
         self.ok = False
         self.capture_safe = False  # True when Windows keeps every layer out of screenshots
         self.has_annotations = False
+        self.has_kept = False
+        self.pen_on = False
+        self.on_pen = None  # callback(on) when pen mode changes
+        self._ink_lock = threading.Lock()
+        self._strokes: list[list[tuple[int, int]]] = []
+        self.ink_gen = 0  # goes up whenever your strokes change
         self._q: "queue.Queue[tuple]" = queue.Queue()
         self._ready = threading.Event()
         self._wake_hwnd = None
@@ -430,15 +520,65 @@ class Overlay:
     def clear_marks(self) -> None:
         self._put("clear_marks")
 
-    def annotate(self, items: list[dict], spotlight: bool = False, ttl: float = 120.0) -> None:
-        """items: {"kind": "box"|"point"|"note", "region": (x0,y0,x1,y1), "point": (x,y), "text": str}."""
-        self.has_annotations = bool(items)
-        self._put("annotate", list(items), bool(spotlight), float(ttl))
+    def annotate(self, items: list[dict], spotlight: bool = False, ttl: float = 120.0, keep: bool = False) -> None:
+        """items: {"kind": "box"|"point"|"note"|"arrow"|"highlight"|"pen", "region": (x0,y0,x1,y1),
+        "point": (x,y), "from": (x,y), "points": [(x,y), ...], "text": str}. keep: stays until cleared,
+        instead of going away when Claude acts or you give a new instruction."""
+        if keep:
+            self.has_kept = bool(items)
+        else:
+            self.has_annotations = bool(items)
+        self._put("annotate", list(items), bool(spotlight), float(ttl), bool(keep))
 
-    def clear_annotations(self) -> None:
-        if self.has_annotations:
+    def clear_annotations(self, everything: bool = False) -> None:
+        """The passing drawings; with everything, also the kept ones and your pen strokes."""
+        if self.has_annotations or (everything and (self.has_kept or self.has_ink())):
             self.has_annotations = False
-            self._put("annotate", [], False, 0.0)
+            if everything:
+                self.has_kept = False
+                with self._ink_lock:
+                    self._strokes = []
+                self.ink_gen += 1
+            self._put("clear_ann", everything)
+
+    # Notes board: a card pinned in a corner that keeps short notes until they are removed.
+    def notes(self, title: str, items: list[str]) -> None:
+        self._put("notes", title, list(items))
+
+    def set_notes_visible(self, on: bool) -> None:
+        self._put("notes_visible", bool(on))
+
+    def board_jobs(self, lines: list[str]) -> None:
+        """Background jobs, shown at the bottom of the notes card (first line of each is the headline)."""
+        self._put("jobs", list(lines))
+
+    # Your pen: in pen mode the mouse draws on the screen instead of clicking.
+    def set_pen(self, on: bool) -> None:
+        self.pen_on = bool(on)
+        self._put("pen", self.pen_on)
+        if self.on_pen:
+            self.on_pen(self.pen_on)
+
+    def toggle_pen(self) -> bool:
+        self.set_pen(not self.pen_on)
+        return self.pen_on
+
+    def clear_ink(self) -> None:
+        with self._ink_lock:
+            had = bool(self._strokes)
+            self._strokes = []
+        if had:
+            self.ink_gen += 1
+            self._put("ink_changed")
+
+    def has_ink(self) -> bool:
+        with self._ink_lock:
+            return any(len(st) > 1 for st in self._strokes)
+
+    def ink_strokes(self) -> list[list[tuple[int, int]]]:
+        """Your pen strokes in screen pixels, for drawing them onto Claude's screenshots."""
+        with self._ink_lock:
+            return [list(st) for st in self._strokes if len(st) > 1]
 
     def hud(self, view: dict) -> None:
         """view: status, tone, heard, body, kind, hint, visible."""
@@ -461,9 +601,15 @@ class Overlay:
         try:
             hinst = _register_class()
             self.board = _Layer(hinst, "Claude4dive board")
+            self.catcher = _Layer(hinst, "Claude4dive pen")  # takes the mouse in pen mode
+            self.ink = _Layer(hinst, "Claude4dive ink")
+            self.note_card = _Layer(hinst, "Claude4dive notes")
             self.fx = _Layer(hinst, "Claude4dive pointer")
             self.card = _Layer(hinst, "Claude4dive HUD")
-            self.capture_safe = self.board.excluded and self.fx.excluded and self.card.excluded
+            self.layers = (self.board, self.catcher, self.ink, self.note_card, self.fx, self.card)  # bottom to top
+            self.capture_safe = all(layer.excluded for layer in self.layers)
+            self._cross = _u32.LoadCursorW(None, ctypes.c_void_p(IDC_CROSS))
+            _PEN["hwnd"], _PEN["handler"] = self.catcher.hwnd, self._pen_event
             self.work, self.s = _monitor_info(self.left + self.width // 2, self.top + self.height // 2)
             self._wake_hwnd = self.board.hwnd
         except Exception:
@@ -476,9 +622,15 @@ class Overlay:
         self.active = False
         self.inactive_since = time.monotonic()
         self.ann: list[dict] = []
+        self.ann_kept: list[dict] = []
         self.spotlight = False
         self.ann_until = 0.0
         self.ann_rects: list[tuple] = []
+        self.notes_title, self.notes_items, self.notes_shown = "笔记", [], True
+        self.jobs: list[str] = []
+        self.notes_rect: Optional[tuple] = None
+        self.drawing = False
+        self.ink_dirty = False
         self.ptr: Optional[list[float]] = None  # current pointer position
         self.ptr_from = self.ptr_to = None
         self.ptr_t0 = 0.0
@@ -487,7 +639,7 @@ class Overlay:
         self.action, self.action_t = "", 0.0
         self.view: dict = {}
         self.timers: list[tuple] = []
-        dirty = {"board", "fx", "card"}
+        dirty = {"board", "fx", "card", "ink", "notes"}
         msg = wintypes.MSG()
         while True:
             try:
@@ -504,8 +656,11 @@ class Overlay:
                     self.timers.remove((t, fn))
                     fn()
                 if self.ann and now > self.ann_until:
-                    self.ann, self.ann_rects, self.has_annotations = [], [], False
+                    self.ann, self.has_annotations = [], False
                     dirty |= {"board", "card"}
+                if self.ink_dirty:
+                    self.ink_dirty = False
+                    dirty.add("ink")
                 if self.action and now - self.action_t > 3.0:
                     self.action = ""
                     dirty.add("fx")
@@ -516,21 +671,24 @@ class Overlay:
                     self._render_board()
                 if "fx" in dirty:
                     self._render_fx(now)
+                if "ink" in dirty:
+                    self._render_ink()
+                if "notes" in dirty:
+                    self._render_notes()
                 if "card" in dirty:
                     self._render_card()
-                layers = (self.board, self.fx, self.card)
-                if any(layer.just_shown for layer in layers):
-                    for layer in layers:  # keep the stacking order: board, pointer, card
+                if any(layer.just_shown for layer in self.layers):
+                    for layer in self.layers:  # keep the stacking order, bottom to top
                         layer.just_shown = False
                         if layer.shown:
                             layer.raise_top()
                 dirty = set()
-                timeout = 16 if (animating or self.timers) else 250
+                timeout = 16 if (animating or self.timers or self.drawing) else 250
                 _u32.MsgWaitForMultipleObjects(0, None, False, timeout, QS_ALLINPUT)
             except Exception:
                 traceback.print_exc()
                 time.sleep(0.5)
-                dirty = {"board", "fx", "card"}
+                dirty = {"board", "fx", "card", "ink", "notes"}
 
     def _command(self, cmd: tuple, now: float) -> set:
         kind = cmd[0]
@@ -564,10 +722,35 @@ class Overlay:
             self.drags.clear()
             return {"fx"}
         if kind == "annotate":
-            _, items, spotlight, ttl = cmd
-            self.ann, self.spotlight = items, spotlight and any(i["kind"] == "box" for i in items)
-            self.ann_until = now + ttl
+            _, items, spotlight, ttl, keep = cmd
+            if keep:
+                self.ann_kept = items
+            else:
+                self.ann, self.ann_until = items, now + ttl
+            self.spotlight = spotlight and any(i["kind"] == "box" for i in items)
             return {"board", "card"}
+        if kind == "clear_ann":
+            self.ann = []
+            if cmd[1]:
+                self.ann_kept, self.spotlight = [], False
+                return {"board", "card", "ink"}
+            return {"board", "card"}
+        if kind == "notes":
+            _, self.notes_title, self.notes_items = cmd
+            return {"notes", "card"}
+        if kind == "notes_visible":
+            self.notes_shown = cmd[1]
+            return {"notes", "card"}
+        if kind == "jobs":
+            self.jobs = cmd[1]
+            return {"notes", "card"}
+        if kind == "ink_changed":
+            return {"ink"}
+        if kind == "pen":
+            if not cmd[1] and self.drawing:
+                self.drawing = False
+                _u32.ReleaseCapture()
+            return {"ink", "card"}
         if kind == "hud":
             self.view = cmd[1] or {}
             return {"card"}
@@ -575,7 +758,7 @@ class Overlay:
             return {"card"}
         if kind == "capture_hide":
             _, hidden, done = cmd
-            for layer in (self.board, self.fx, self.card):
+            for layer in self.layers:
                 layer.suppress(hidden)
             self.timers.append((now + (0.04 if hidden else 0.0), done.set))  # let the compositor catch up
             return set()
@@ -590,7 +773,8 @@ class Overlay:
 
     # ----- board: frame, annotations, spotlight
     def _render_board(self) -> None:
-        if not self.active and not self.ann:
+        items = self.ann_kept + self.ann
+        if not self.active and not items:
             self.ann_rects = []
             self.board.hide()
             return
@@ -598,7 +782,7 @@ class Overlay:
         w, h = self.width, self.height - 1  # one pixel short so Windows never treats it as a full-screen app
         img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
-        boxes = [self._local_rect(i["region"]) for i in self.ann if i["kind"] == "box"]
+        boxes = [self._local_rect(i["region"]) for i in items if i["kind"] in ("box", "highlight")]
         if self.spotlight:
             d.rectangle((0, 0, w, h), fill=(0, 0, 0, 105))
             pad = round(6 * s)
@@ -610,12 +794,20 @@ class Overlay:
                 alpha = round(230 * (1 - i / depth) ** 2)
                 d.rectangle((i, i, w - 1 - i, h - 1 - i), outline=ACCENT + (alpha,))
         rects: list[tuple] = []
-        for item in self.ann:
+        for item in items:
+            if item["kind"] == "highlight":
+                rects.append(self._draw_highlight(img, self._local_rect(item["region"]), item.get("text", "")))
+        for item in items:
             if item["kind"] == "box":
                 rects.append(self._draw_box(img, self._local_rect(item["region"]), item.get("text", "")))
             elif item["kind"] == "point":
                 rects.append(self._draw_point(img, self._local_pt(item["point"]), item.get("text", "")))
-        for item in self.ann:
+            elif item["kind"] == "arrow":
+                rects.append(self._draw_arrow(img, self._local_pt(item["from"]), self._local_pt(item["point"]),
+                                              item.get("text", "")))
+            elif item["kind"] == "pen":
+                rects.append(self._draw_pen(img, [self._local_pt(p) for p in item["points"]], item.get("text", "")))
+        for item in items:
             if item["kind"] == "note":
                 rects.append(self._draw_note(img, item, rects))
         self.ann_rects = [(r[0] + self.left, r[1] + self.top, r[2] + self.left, r[3] + self.top) for r in rects if r]
@@ -692,6 +884,69 @@ class Overlay:
             rect = (min(rect[0], px), min(rect[1], py), max(rect[2], px + p.width), max(rect[3], py + p.height))
         return rect
 
+    def _label_at(self, img: Image.Image, x: int, y: int, label: str, rect: tuple) -> tuple:
+        p = _pill(label, self.s)
+        px = max(0, min(x, img.width - p.width))
+        py = max(0, min(y, img.height - p.height))
+        img.alpha_composite(p, (px, py))
+        return (min(rect[0], px), min(rect[1], py), max(rect[2], px + p.width), max(rect[3], py + p.height))
+
+    def _draw_highlight(self, img: Image.Image, rect, label: str):
+        s = self.s
+        x0, y0, x1, y1 = rect
+        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        ImageDraw.Draw(layer).rounded_rectangle((x0, y0, x1, y1), radius=round(4 * s), fill=(255, 214, 10, 78),
+                                                outline=(255, 196, 0, 210), width=max(1, round(1.5 * s)))
+        img.alpha_composite(layer)
+        out = (x0, y0, x1, y1)
+        if label:  # after the end of the marked text, so it covers nothing
+            p_w = _pill(label, s).width
+            if x1 + round(8 * s) + p_w <= img.width:
+                out = self._label_at(img, x1 + round(8 * s), (y0 + y1) // 2 - round(13 * s), label, out)
+            else:
+                out = self._label_at(img, x0, y1 + round(6 * s), label, out)
+        return out
+
+    def _draw_arrow(self, img: Image.Image, start, end, label: str):
+        s = self.s
+        (x0, y0), (x1, y1) = start, end
+        ss = 3
+        pad = round(24 * s)
+        bx0, by0 = min(x0, x1) - pad, min(y0, y1) - pad
+        bw, bh = abs(x1 - x0) + 2 * pad, abs(y1 - y0) + 2 * pad
+        m = Image.new("L", (bw * ss, bh * ss), 0)
+        md = ImageDraw.Draw(m)
+        ax, ay, bx, by = (x0 - bx0) * ss, (y0 - by0) * ss, (x1 - bx0) * ss, (y1 - by0) * ss
+        ang = math.atan2(by - ay, bx - ax)
+        head = 18 * s * ss
+        tip_back = (bx - head * 0.8 * math.cos(ang), by - head * 0.8 * math.sin(ang))
+        md.line((ax, ay, *tip_back), fill=255, width=round(4.5 * s * ss))
+        left = (bx - head * math.cos(ang - 0.45), by - head * math.sin(ang - 0.45))
+        right = (bx - head * math.cos(ang + 0.45), by - head * math.sin(ang + 0.45))
+        md.polygon([(bx, by), left, right], fill=255)
+        m = m.resize((bw, bh), Image.Resampling.LANCZOS)
+        layer = Image.new("RGBA", (bw, bh), ACCENT + (0,))
+        layer.putalpha(m)
+        img.alpha_composite(layer, (max(0, bx0), max(0, by0)), (max(0, -bx0), max(0, -by0)))
+        out = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+        if label:  # at the tail, away from what the arrow points at
+            out = self._label_at(img, x0 - round(10 * s) if x0 <= x1 else x0 - round(60 * s),
+                                 y0 - round(34 * s) if y0 >= y1 else y0 + round(8 * s), label, out)
+        return out
+
+    def _draw_pen(self, img: Image.Image, pts: list, label: str):
+        s = self.s
+        if len(pts) < 2:
+            return None
+        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        ImageDraw.Draw(layer).line(pts, fill=ACCENT + (235,), width=max(3, round(4 * s)), joint="curve")
+        img.alpha_composite(layer)
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        out = (min(xs), min(ys), max(xs), max(ys))
+        if label:
+            out = self._label_at(img, pts[-1][0] + round(8 * s), pts[-1][1] - round(14 * s), label, out)
+        return out
+
     def _draw_note(self, img: Image.Image, item: dict, taken: list):
         s = self.s
         font = _font(15.5 * s)
@@ -746,6 +1001,83 @@ class Overlay:
             d.ellipse((tx - rr, ty - rr, tx + rr, ty + rr), fill=ACCENT + (255,))
         img.alpha_composite(card, (best[0] - m, best[1] - m))
         return best
+
+    # ----- your pen
+    def _pen_event(self, hwnd, msg, lparam):
+        """Mouse messages for the catcher window (overlay thread). None: default handling."""
+        if not self.pen_on:
+            return None
+        if msg == WM_NCHITTEST:
+            return HTCLIENT
+        if msg == WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE
+        if msg == WM_SETCURSOR:
+            _u32.SetCursor(self._cross)
+            return 1
+        if msg not in (WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_LBUTTONUP, WM_RBUTTONDOWN):
+            return None
+        x = ctypes.c_short(lparam & 0xFFFF).value + self.left
+        y = ctypes.c_short((lparam >> 16) & 0xFFFF).value + self.top
+        with self._ink_lock:
+            if msg == WM_LBUTTONDOWN:
+                _u32.SetCapture(hwnd)
+                self.drawing = True
+                self._strokes.append([(x, y)])
+            elif msg == WM_MOUSEMOVE and self.drawing and self._strokes:
+                lx, ly = self._strokes[-1][-1]
+                if abs(x - lx) + abs(y - ly) >= 2:
+                    self._strokes[-1].append((x, y))
+            elif msg == WM_LBUTTONUP and self.drawing:
+                self.drawing = False
+                _u32.ReleaseCapture()
+            elif msg == WM_RBUTTONDOWN:  # right click: wipe
+                self._strokes = []
+        if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN):
+            self.ink_gen += 1
+        self.ink_dirty = True
+        return 0
+
+    def _render_ink(self) -> None:
+        s = self.s
+        if self.pen_on and not self.catcher.shown:
+            # A nearly invisible sheet over the whole screen: alpha 1 is enough for Windows to send it the mouse.
+            self.catcher.set_click_through(False)
+            self.catcher.show(Image.new("RGBA", (self.width, self.height - 1), (0, 0, 0, 1)), self.left, self.top)
+        elif not self.pen_on and self.catcher.shown:
+            self.catcher.hide()
+            self.catcher.set_click_through(True)
+        strokes = self.ink_strokes()
+        if not strokes:
+            self.ink.hide()
+            return
+        xs = [p[0] for st in strokes for p in st]
+        ys = [p[1] for st in strokes for p in st]
+        pad = round(8 * s)
+        x0, y0 = min(xs) - pad, min(ys) - pad
+        w, h = max(xs) - x0 + pad + 1, max(ys) - y0 + pad + 1
+        img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        width = max(3, round(4 * s))
+        for st in strokes:
+            d.line([(px - x0, py - y0) for px, py in st], fill=INK + (240,), width=width, joint="curve")
+            for px, py in (st[0], st[-1]):
+                r = width / 2
+                d.ellipse((px - x0 - r, py - y0 - r, px - x0 + r, py - y0 + r), fill=INK + (240,))
+        self.ink.show(img, x0, y0)
+
+    # ----- notes board
+    def _render_notes(self) -> None:
+        items = self.notes_items if self.notes_shown else []
+        if not (items or self.jobs):
+            self.notes_rect = None
+            self.note_card.hide()
+            return
+        img, m, w, h = notes_image(self.notes_title, items, self.s, self.jobs)
+        l, t, r, b = self.work
+        gap = round(16 * self.s)
+        x, y = l + gap, t + gap
+        self.notes_rect = (x, y, x + w, y + h)
+        self.note_card.show(img, x - m, y - m)
 
     # ----- fx: Claude's pointer, ripples, drags, action tag
     def _render_fx(self, now: float) -> None:
@@ -891,7 +1223,7 @@ class Overlay:
         fallback = (("bottom-center", "top-center") if first in SUBTITLE_SPOTS
                     else ("bottom-right", "bottom-left", "top-right", "top-left"))
         order = [first] + [k for k in fallback if k != first]
-        avoid = list(self.ann_rects)
+        avoid = list(self.ann_rects) + ([self.notes_rect] if self.notes_rect else [])
         if self.ptr is not None and self.active:
             px, py = self.ptr_to or self.ptr
             avoid.append((px - 60, py - 60, px + 60, py + 60))

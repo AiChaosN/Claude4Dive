@@ -13,7 +13,10 @@
 2026/12/15，OpenAI 发布了 Skydive：用说话的方式让 ChatGPT 实时操作电脑。我想让 Claude 也做一个类似的产品，于是有了 Claude4Dive。它用 Claude API 的 computer use 能力操作电脑，在此基础上做了一些优化：
 
 - **Claude 有自己的指针**：它用一个橙色的指针点击、滚动，不抢你的鼠标，你可以一边用电脑一边让它干活。
-- **屏幕画布**：一层透明的覆盖层，Claude 可以在上面框选、标注、写说明，你看得见，Claude 的截图里看不到。
+- **屏幕画布**：一层透明的覆盖层，Claude 可以在上面框选、打点、画箭头、高亮、手绘线条、写说明，你看得见，Claude 的截图里看不到。说"一直留着"就保留，直到你说"清除标注"。
+- **笔记板**：屏幕左上角一张常驻的笔记卡片。说"记一下……""把第二条删掉""清空笔记"就行，重启后还在。
+- **你的画笔**：按 `Ctrl` + `Alt` + `D` 拿出画笔，在屏幕上圈出你想问的东西，然后直接说"这个是什么"。红色笔迹会画进 Claude 看到的截图里。
+- **后台 Claude Code**：需要长时间思考、上网查资料、写代码计算的事，Claude 会交给另一台电脑上的 Claude Code 在后台做，你可以继续让它操作屏幕；做完后它把结论读给你听，要点记在笔记板上。
 - **指着问**：你的鼠标位置会告诉 Claude，"这个""这一片"能对上。
 - **本地语音识别**：一直在听，面板最小化也能用；Claude 干活时可以插话补充。
 - **换模型**：Opus 5.5 / Sonnet 5.5 / Haiku 5.5，说"换成 Haiku"就行，简单任务更快更便宜。
@@ -39,6 +42,7 @@
   - **推荐：[说说 shuoshuo](https://github.com/AiChaosN/shuoshuo)**。Qwen3-ASR-1.7B 识别服务，部署在一台有 NVIDIA 显卡的电脑上（本机，或者局域网 / Tailscale 里的另一台），中文更准，还能配热词。电脑上装了说说客户端的话，Claude4Dive 会自动读它的配置，不用再填。
   - **内置：faster-whisper**（`large-v3-turbo`），直接在本机跑。有 NVIDIA 显卡更快，没有也能用 CPU。第一次运行会下载约 1.6 GB 模型和约 2 GB CUDA 库。说说连不上时也会自动用它顶上。
 - **TTS（朗读回答）**：目前用面板里浏览器自带的语音（Edge 的"晓晓"），不用另外部署。后续也可以再部署本地 TTS 模型，做更自然的 AI 语音反馈。
+- **后台 Claude Code（可选）**：一台装好并登录了 [Claude Code](https://code.claude.com) 的电脑（Linux、macOS 或 WSL），可以是同一台，也可以是 Tailscale 里的另一台。见下面的[后台 Claude Code](#后台-claude-code)。
 
 ## 快速开始
 
@@ -64,6 +68,10 @@
 | 发消息 | 你说了原话（"你就说……""跟他说……"），Claude 打进去直接发送；让 Claude 自己写（"回复一下，说说看法"），它先打草稿、念给你听，等你确认再发 |
 | 确认 | 需要你确认时，点按钮，或者说"确认 / 发吧 / 嗯，可以，就这样"；不同意就说"取消 / 算了吧 / 先别" |
 | 朗读、浮窗 | 面板按钮，或者说"关闭朗读 / 打开朗读""关闭浮窗 / 打开浮窗" |
+| 画图、标注 | "画个箭头指向……""把这段高亮""圈出来，一直留着"；说"清除标注"全部擦掉（包括你的笔迹） |
+| 你的画笔 | `Ctrl` + `Alt` + `D` 或者说"打开画笔"；按住左键画，右键擦掉，`Esc` 收起。画完直接说话问，Claude 开始操作前画笔会自动收起 |
+| 笔记板 | "记一下……""加一条……""把第二条改成……""清空笔记"；"隐藏笔记 / 显示笔记" |
+| 后台 Claude Code | "让 Claude Code 在后台查一下……""深入研究一下……"；进度显示在笔记板下方，完整报告在面板里并存进 `results/`；"取消后台任务" |
 | 速度模式 | 快速（low effort，Sonnet / Haiku 不思考）、极速（只有 Opus：fast mode，2 倍价格）、标准（medium effort） |
 
 ## 配置（`.env`）
@@ -84,11 +92,29 @@
 | `CLAUDE4DIVE_LISTEN_WHILE_SPEAKING` | `1` | Claude 朗读时照常收音；`0` 是朗读时静音（外放声音很大时用） |
 | `CLAUDE4DIVE_MONITOR` | `primary` | Claude 操作哪块屏：`primary`，或者 `1`、`2`… |
 | `CLAUDE4DIVE_PORT` | `8766` | 本地端口（8765 留给说说） |
+| `CLAUDE4DIVE_THINKER` / `CLAUDE4DIVE_THINKER_TOKEN` | 空 | 后台 Claude Code 服务的地址和 token，见下一节 |
+
+## 后台 Claude Code
+
+`thinker/` 是一个很小的 HTTP 服务（只用 Python 标准库），跑在装了 Claude Code 的那台电脑上。Claude4Dive 调用 `ask_claude_code` 时，它在工作目录里运行 `claude -p`，把进度和最后的报告传回来。
+
+1. 在那台电脑上运行 `thinker/run.sh`。默认监听 `127.0.0.1` 和本机的 Tailscale 地址，端口 8770。
+2. 第一次运行会生成 token，并把要填的两行写到 `~/.config/claude4dive/thinker.env`。把这两行复制到 Claude4Dive 的 `.env` 里，重启 Claude4Dive。
+3. 运行 `.\start.bat --check`，最后出现 `OK    后台 Claude Code …` 就接上了。
+
+几个默认值（都可以用 `./run.sh --help` 里的参数改）：
+
+- 工作目录 `~/claude4dive-work`，每个任务的文件放在里面的子文件夹。
+- 权限模式 `auto`：Claude Code 可以改文件、跑命令、上网，由它的安全分类器拦下有风险的操作。只想让它查资料可以用 `--permission-mode plan`。
+- 每个任务最多 30 分钟、$5（用的是那台电脑上 Claude Code 的登录额度），同时最多跑 2 个，`--effort high`。
+- 同一个话题接着问时，Claude 会让 Claude Code 接着上一次的会话做。
 
 ## 隐私与安全
 
 - 截图和你的指令会发给 Claude API；语音只发给你自己配置的 ASR（说说服务或本机 Whisper；设成 `CLAUDE4DIVE_STT=browser` 时用浏览器的在线识别）。
 - 本地服务只监听 `127.0.0.1`，并校验来源，别的网页连不进来操控电脑。
+- 后台 Claude Code 服务能在那台电脑上运行命令，所以必须带 token 才能调用，默认只监听本机和 Tailscale 地址，不监听局域网。token 在 `~/.config/claude4dive/thinker-token`，别分享。
+- 笔记存在本地的 `.claude4dive-notes.json` 和 `notes.md`，后台报告存在 `results/`，都不进 git。
 - 屏幕上的文字（网页、邮件、聊天消息）只当数据看，不当指令执行；Claude 不会替你输入密码、支付信息和验证码。
 - 做过的事记在本地的 `.claude4dive-history.jsonl`，你的 key 在 `.env`，这两个文件都不会进 git。
 - 每天的对话记在本地的 `logs/年-月-日.jsonl`：你说了或打了什么、Claude 写了什么做了什么、每一步花了多久，不存截图。不会上传，超过 14 天自动删除，`CLAUDE4DIVE_LOG=0` 可以关掉。用来回头看哪一步交互出了问题，或者发给帮你排查的人。

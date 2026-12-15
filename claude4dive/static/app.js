@@ -82,7 +82,11 @@ function describe(name, p) {
     case "key": return `按键 ${p.text}${p.repeat > 1 ? " ×" + p.repeat : ""}`;
     case "hold_key": return `按住 ${p.text} ${p.duration}s`;
     case "wait": return `等待 ${p.duration}s`;
-    case "annotate": return `在屏幕上标注 ${(p.items || []).length} 处`;
+    case "annotate": return p.clear && !(p.items || []).length ? "清除标注"
+      : `在屏幕上标注 ${(p.items || []).length} 处${p.keep ? "（保留）" : ""}`;
+    case "notes": return { add: `记笔记：${short(p.text || (p.items || []).join("；"))}`, update: `改第 ${p.number} 条笔记`,
+      remove: `删第 ${p.number} 条笔记`, clear: "清空笔记", title: `笔记标题：${short(p.text)}` }[p.action] || "笔记";
+    case "ask_claude_code": return `交给后台 Claude Code：${short(p.task)}`;
     default: return name;
   }
 }
@@ -190,6 +194,31 @@ function handle(m) {
       if (m.w !== shot[0] || m.h !== shot[1]) { shot = [m.w, m.h]; resizeCanvas(); }
       oldMarks = marks; marks = [];
       drawMarks();
+      break;
+    }
+    case "background": {
+      endActs();
+      const b = add(el("div", "msg user bg"));
+      b.appendChild(el("span", "tag", "后台"));
+      b.appendChild(document.createTextNode(m.text));
+      if (!m.steer) { taskStart = performance.now(); actionCount = 0; }
+      break;
+    }
+    case "job": {
+      if (m.task) sys(`后台 Claude Code #${m.id} 开始：${m.task}`);
+      break;
+    }
+    case "job_done": {
+      endActs();
+      const card = add(el("div", "job"));
+      const head = `后台 Claude Code #${m.id} · ${m.state === "done" ? "完成" : m.state === "cancelled" ? "已取消" : "没有完成"}`
+        + ` · ${m.took}${m.cost != null ? ` · $${Number(m.cost).toFixed(2)}` : ""}`;
+      card.appendChild(el("div", "q", head));
+      card.appendChild(el("div", "what", m.task));
+      if (m.result) card.appendChild(el("div", "report", m.result));
+      if (m.error && m.state !== "done") card.appendChild(el("div", "verdict", m.error));
+      if (m.path) card.appendChild(el("div", "path", m.path));
+      scrollDown();
       break;
     }
     case "user": {

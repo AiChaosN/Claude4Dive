@@ -32,7 +32,7 @@ def _enable_dpi_awareness() -> None:
 _enable_dpi_awareness()
 
 import mss  # noqa: E402
-from PIL import Image  # noqa: E402
+from PIL import Image, ImageDraw  # noqa: E402
 from pynput.keyboard import Controller as KeyboardController  # noqa: E402
 from pynput.keyboard import Key, KeyCode  # noqa: E402
 from pynput.mouse import Button  # noqa: E402
@@ -267,7 +267,6 @@ def _text_block(text: str) -> dict:
 
 def _draw_pointer(img: Image.Image, x: int, y: int) -> None:
     """Draw the user's mouse pointer (screen captures leave it out) as a classic white arrow."""
-    from PIL import ImageDraw
 
     k = max(1.0, img.width / 1280)
     pts = [(0, 0), (0, 17), (4.2, 13.2), (7.2, 19.6), (9.8, 18.4), (6.9, 12.2), (12.4, 12.2)]
@@ -380,6 +379,13 @@ class WindowsComputer:
         img = self._grab_clean().resize((self.shot_w, self.shot_h), Image.Resampling.LANCZOS, reducing_gap=3.0)
         if mark_pointer is not None:
             _draw_pointer(img, *mark_pointer)
+        ov = self.overlay
+        if ov is not None and ov.has_ink():  # the user's pen strokes, which Windows keeps out of the capture
+            sx, sy = self.shot_w / self.width, self.shot_h / self.height
+            d = ImageDraw.Draw(img)
+            for stroke in ov.ink_strokes():
+                d.line([((x - self.left) * sx, (y - self.top) * sy) for x, y in stroke],
+                       fill=(235, 40, 40), width=3, joint="curve")
         b64, media_type = self._encode(img)
         if self.on_screenshot:
             self.on_screenshot(b64, media_type, self.shot_w, self.shot_h)

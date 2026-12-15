@@ -38,6 +38,7 @@ Screenshots and earlier references:
 How to talk to the user. Your final reply appears in a small card on screen and is read aloud:
 - Commands (open, click, search, type, play, switch, close, scroll and so on): just do them, silently. Write nothing before, between or after routine actions: no "好的，我来…", no "我在地址栏输入…", no "已打开 B 站。" or "好了。" at the end. The user watches the screen and a status line already shows that the task finished, so any words are wasted time. When the result of your last actions is predictable (opening a site or app, typing, a shortcut, switching windows, scrolling), call done in the same turn as those actions, so the task ends without another look at the screen. Otherwise look at the result, fix what went wrong, and end with no text once it is right.
 - Questions (what is this, where is X, which is better, what do you think): answer properly. Give the actual answer and, where it helps, your own view or a suggestion, in one to four short spoken sentences. When the answer is about something on screen, first call annotate to box or mark it, with a short note next to it, then reply.
+- Never describe the screen unless the user asks about it.
 - Between actions, write at most a few words, and only when something unexpected happens or you have to choose.
 - If something blocked you or did not work, say what in one sentence and what the user can do. That is the only time a command gets a reply.
 - No markdown, lists or links in replies unless asked.
@@ -58,6 +59,18 @@ _POINTER_SHARED = """
 Pointer:
 - You move the user's real mouse pointer. If the user moves it, you are paused.
 - With each new request you are told where the user's mouse pointer is, and it is drawn on that screenshot as a white arrow. When the user says 这里, 这个, 这块 or 这一片, they usually mean what is under or right around it.
+"""
+
+_CANVAS = """
+Drawing and notes:
+- annotate draws on the user's screen: boxes, points, arrows, highlights, freehand pen lines and notes. Use keep when the user wants the drawing to stay (画个图, 帮我标出来, 一直显示). To draw a shape (a flowchart, a circle round something), compose it from boxes, arrows and pen lines.
+- The notes card at the top-left holds short notes that stay until changed; manage it with the notes tool. When the user says 记一下 / 帮我记 / 加一条, add a note and do not reply (the card shows it).
+- The user can draw on the screen with their own pen (red strokes). When they have, the strokes are drawn on your screenshot in red and you are told so: they circle or point at what they mean by 这个 / 这里 / 这些.
+"""
+
+_THINKER = """
+Background work:
+- ask_claude_code hands a task to Claude Code on the user's other computer; it can take minutes. After starting one, tell the user in a few words that Claude Code is on it (for example 已交给 Claude Code，好了告诉你。) and stop; do not wait for it. Its report arrives later as a message starting with [Background]. That is not a new instruction: say the conclusion to the user in one or two spoken sentences (even if you also put key points on the notes card), and do not act on the screen.
 """
 
 _PROMPT_TAIL = """
@@ -93,51 +106,123 @@ _CONFIRM_RELAXED = (
 )
 
 
-def system_prompt(own_cursor: bool = True, confirm: str = "relaxed") -> str:
+def system_prompt(own_cursor: bool = True, confirm: str = "relaxed", thinker: bool = False) -> str:
     rule = _CONFIRM_STRICT if confirm == "strict" else _CONFIRM_RELAXED
-    return (_PROMPT_HEAD + (_POINTER_OWN if own_cursor else _POINTER_SHARED)
-            + _PROMPT_TAIL.replace("<<CONFIRM_RULE>>", rule))
+    return (_PROMPT_HEAD + (_POINTER_OWN if own_cursor else _POINTER_SHARED) + _CANVAS
+            + (_THINKER if thinker else "") + _PROMPT_TAIL.replace("<<CONFIRM_RULE>>", rule))
 
 
 ANNOTATE_TOOL = {
     "name": "annotate",
     "description": (
-        "Draw on the user's screen to show them something: boxes around things, markers on points, and short "
-        "notes placed next to what they are about. Only the user sees the drawing; it never appears in your "
-        "screenshots. Use it when the user asks what or where something is, asks you to point something out or "
-        "compare things, or asks about what is on screen. Coordinates are in the pixel space of your screenshots. "
-        "Each call replaces the previous drawing; it disappears when you next act on the screen or the user gives "
-        "a new instruction. It does not click anything."
+        "Draw on the user's screen to show them something: boxes, markers, arrows, highlights, freehand lines and "
+        "short notes next to what they are about. Only the user sees the drawing; it never appears in your "
+        "screenshots. Use it when the user asks what or where something is, asks you to point something out, "
+        "compare things, sketch or mark something, or asks about what is on screen. Coordinates are in the pixel "
+        "space of your screenshots. A drawing normally disappears when you next act on the screen or the user gives "
+        "a new instruction, and each call replaces the previous one. With keep, it stays until the user clears it "
+        "or you replace it with another keep call. It does not click anything."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
             "items": {
                 "type": "array",
-                "maxItems": 12,
+                "maxItems": 16,
                 "items": {
                     "type": "object",
                     "properties": {
-                        "kind": {"type": "string", "enum": ["box", "point", "note"],
+                        "kind": {"type": "string", "enum": ["box", "point", "note", "arrow", "highlight", "pen"],
                                  "description": "box: a frame around region. point: a marker at coordinate. "
-                                                "note: a card with text, placed next to region or coordinate "
-                                                "if given."},
+                                                "note: a card with text, placed next to region or coordinate if "
+                                                "given. arrow: from 'from' to coordinate, the head at coordinate. "
+                                                "highlight: a translucent yellow marker over region, for text. "
+                                                "pen: a freehand line through points, to circle, underline or "
+                                                "sketch."},
                         "region": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4,
-                                   "description": "[x0, y0, x1, y1]: the area a box frames or a note refers to."},
+                                   "description": "[x0, y0, x1, y1]: the area a box frames, a highlight covers or "
+                                                  "a note refers to."},
                         "coordinate": {"type": "array", "items": {"type": "integer"}, "minItems": 2,
-                                       "maxItems": 2, "description": "[x, y]: a point's position, or the spot a "
-                                                                     "note refers to."},
+                                       "maxItems": 2, "description": "[x, y]: a point's position, where an arrow "
+                                                                     "points, or the spot a note refers to."},
+                        "from": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2,
+                                 "description": "[x, y]: where an arrow starts."},
+                        "points": {"type": "array", "maxItems": 120,
+                                   "items": {"type": "array", "items": {"type": "integer"}, "minItems": 2,
+                                             "maxItems": 2},
+                                   "description": "[[x, y], ...]: the pen's path, at least 2 points. To circle "
+                                                  "something, go round it with 12 to 20 points."},
                         "text": {"type": "string",
-                                 "description": "For a box or point: a label of a few words. For a note: one to "
-                                                "three short sentences in the user's language."},
+                                 "description": "For a box, point, arrow, highlight or pen: a label of a few words. "
+                                                "For a note: one to three short sentences in the user's language."},
                     },
                     "required": ["kind"],
                     "additionalProperties": False,
                 },
             },
             "spotlight": {"type": "boolean", "description": "Dim the rest of the screen so the boxes stand out."},
+            "keep": {"type": "boolean", "description": "Keep this drawing on screen until the user clears it."},
+            "clear": {"type": "boolean",
+                      "description": "First remove everything drawn so far, kept drawings and the user's own pen "
+                                     "strokes included. With clear, items may be empty."},
         },
         "required": ["items"],
+        "additionalProperties": False,
+    },
+    "eager_input_streaming": True,
+}
+
+NOTES_TOOL = {
+    "name": "notes",
+    "description": (
+        "The notes card pinned at the top-left of the user's screen. Use it when the user asks you to note, record, "
+        "list or keep track of something (记一下, 记下来, 帮我列一下, 加一条, 把第二条删掉, 清空笔记), or to keep a "
+        "few key points of an answer on screen. Notes stay, across tasks and restarts, until changed. The current "
+        "notes are listed with each new request. Write each note as a short line in the user's language."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["add", "update", "remove", "clear", "title"],
+                       "description": "add: append text or items. update: replace note number with text. "
+                                      "remove: delete note number. clear: delete all. title: rename the card."},
+            "text": {"type": "string", "description": "The note (add, update) or the new title (title)."},
+            "items": {"type": "array", "items": {"type": "string"}, "maxItems": 20,
+                      "description": "Several notes to add at once."},
+            "number": {"type": "integer", "description": "1-based number of the note to update or remove."},
+        },
+        "required": ["action"],
+        "additionalProperties": False,
+    },
+}
+
+THINK_TOOL = {
+    "name": "ask_claude_code",
+    "description": (
+        "Hand a task to Claude Code, which runs in the background on the user's other computer with web search, "
+        "files and code execution, and can work for many minutes. Use it for what needs long thinking, research or "
+        "computation rather than the screen: looking something up across several sources, comparing options in "
+        "depth, writing and running code to calculate or predict something, analysing data, drafting a long text. "
+        "Use it when the user asks for background work or deep thinking (后台, 慢慢想, 深入研究, 让 Claude Code…), "
+        "or when such a task would take you more than a few minutes on screen. It returns at once with a job number; "
+        "you and the user carry on, and the report arrives later as a message, when you tell the user the "
+        "conclusion. Claude Code cannot see this screen: put everything it needs in task and context. Do not use it "
+        "for actions on this screen or quick questions you can answer yourself."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "task": {"type": "string",
+                     "description": "What Claude Code should do and what the report should contain, complete and "
+                                    "self-contained, in the user's language."},
+            "context": {"type": "string",
+                        "description": "Anything relevant from the screen or the conversation: names, numbers, "
+                                       "text, URLs, what the user already said."},
+            "follow_up": {"type": "integer",
+                          "description": "Number of an earlier job to continue in the same Claude Code session, "
+                                         "when the user asks a follow-up about its report."},
+        },
+        "required": ["task"],
         "additionalProperties": False,
     },
     "eager_input_streaming": True,
@@ -225,7 +310,7 @@ CONTEXT_MANAGEMENT = {
             "trigger": {"type": "input_tokens", "value": 60000},
             "keep": {"type": "tool_uses", "value": 10},
             "clear_at_least": {"type": "input_tokens", "value": 15000},
-            "exclude_tools": ["request_confirmation", "annotate"],
+            "exclude_tools": ["request_confirmation", "annotate", "notes", "ask_claude_code"],
         }
     ]
 }
@@ -245,7 +330,7 @@ def model_spec(model: str) -> dict:
 
 
 def build_params(model: str, mode_key: str, messages: list, own_cursor: bool = True,
-                 confirm: str = "relaxed") -> dict:
+                 confirm: str = "relaxed", thinker: bool = False) -> dict:
     """One Messages API request; shared by the agent and `run.py --check`."""
     mode = MODES[mode_key]
     spec = model_spec(model)
@@ -260,8 +345,9 @@ def build_params(model: str, mode_key: str, messages: list, own_cursor: bool = T
     params = dict(
         model=model,
         max_tokens=32000,
-        system=system_prompt(own_cursor, confirm),
-        tools=[COMPUTER_TOOLSET, CONFIRM_TOOL, ANNOTATE_TOOL, VIEW_TOOL, DONE_TOOL],
+        system=system_prompt(own_cursor, confirm, thinker),
+        tools=[COMPUTER_TOOLSET, CONFIRM_TOOL, ANNOTATE_TOOL, NOTES_TOOL, VIEW_TOOL, DONE_TOOL]
+              + ([THINK_TOOL] if thinker else []),
         messages=messages,
         thinking=thinking,
         output_config={"effort": mode["effort"]},
@@ -343,6 +429,11 @@ class Agent:
         self.usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "cost": 0.0}
         self._thread: Optional[threading.Thread] = None
         self._steer: list[str] = []
+        self.notes = None  # Notes, set by the server
+        self.thinker = None  # Thinker, set by the server when one is configured
+        self._ink_used = -1  # the pen-stroke version the last request already showed
+        self._background = False  # this task was started by a background report, not by the user
+        self._notes_only = None
         self._steer_lock = threading.Lock()
         self._confirm_event = threading.Event()
         self._confirm_ok = False
@@ -358,25 +449,31 @@ class Agent:
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def submit(self, text: str) -> None:
+    def submit(self, text: str, label: str = "") -> None:
+        """A new instruction, or one added while Claude works. label: set for a background report, shown
+        instead of the text and kept in the task log instead of it."""
         text = text.strip()
         if not text:
             return
+        shown = {"type": "background", "text": label} if label else {"type": "user", "text": text}
+        ask = label or text
         if self.running:
             with self._steer_lock:
                 self._steer.append(text)
             if self._task:
-                self._task["asks"].append(text)
-            self.emit({"type": "user", "text": text, "steer": True})
+                self._task["asks"].append(ask)
+            self.emit({**shown, "steer": True})
             return
         if self._task:  # paused task, carried on with a new instruction
-            self._task["asks"].append(text)
+            self._task["asks"].append(ask)
         else:
-            self._task = {"ts": time.time(), "time": time.strftime("%Y-%m-%d %H:%M"), "asks": [text],
+            self._task = {"ts": time.time(), "time": time.strftime("%Y-%m-%d %H:%M"), "asks": [ask],
                           "typed": [], "confirms": [], "reply": None, "model": self.model}
             self._task_cost0 = self.usage["cost"]
             self._acted = False
-        self.emit({"type": "user", "text": text})
+            self._notes_only = None  # True while the task has used only the notes tool, without errors
+            self._background = bool(label)
+        self.emit(shown)
         self._start(text)
 
     def resume(self) -> None:
@@ -441,6 +538,8 @@ class Agent:
     def _run(self, text: Optional[str]) -> None:
         self.computer.reset_takeover()
         self.pause_reason = None
+        if self.overlay and self.overlay.pen_on:  # the pen would catch Claude's clicks
+            self.overlay.set_pen(False)
         try:
             content: list[dict] = []
             if self.pending:
@@ -453,6 +552,11 @@ class Agent:
             if text:
                 if self.overlay:
                     self.overlay.clear_annotations()
+                    if self.overlay.has_ink() and self.overlay.ink_gen == self._ink_used:
+                        self.overlay.clear_ink()  # drawn for an earlier request
+                notes = self.notes.text() if self.notes else ""
+                if notes:
+                    content.append({"type": "text", "text": f"(For reference, not part of the request: {notes})"})
                 content.append({"type": "text", "text": text})
             late = self._drain_steer()  # spoken after the last run ended
             content.extend({"type": "text", "text": s} for s in late)
@@ -463,9 +567,16 @@ class Agent:
             pointer = self.computer.user_pointer()
             where = (f"The user's mouse pointer is at {list(pointer)}, drawn as a white arrow on this screenshot."
                      if pointer else "The user's mouse pointer is on another monitor.")
+            if self.overlay and self.overlay.has_ink():
+                self._ink_used = self.overlay.ink_gen
+                where += (" The red strokes on it are what the user drew with their pen to show what they mean; "
+                          "they are not part of the screen.")
             spoken = (text or "") + "".join(late)
             lang = (" （用中文。如果是命令：直接做，不解说，做完不用回复。如果是问题：再好好回答。）"
                     if _CJK.search(spoken) else "")
+            if self._background and text and not late:
+                lang = (" （这是后台任务的结果，不是用户的新指令。现在用一两句中文把结论说给用户听，"
+                        "记了笔记也要说；不用描述屏幕，也不要操作。）")
             self._cjk = bool(lang) or (self._cjk and not spoken)
             self._zooms = []
             content.append({"type": "text", "text": f"Current screen. {where}{lang}"})
@@ -614,7 +725,8 @@ class Agent:
         return self._client
 
     def _stream_turn(self):
-        params = build_params(self.model, self.mode, self._request_messages(), own_cursor=self.computer.own_cursor,
+        params = build_params(self.model, self.mode, self._request_messages(), thinker=self.thinker is not None,
+                              own_cursor=self.computer.own_cursor,
                               confirm=self.settings.confirm)
         params.pop("cache_control", None)  # explicit breakpoints instead: see _request_messages
         try:
@@ -660,6 +772,8 @@ class Agent:
 
         for tu in tool_uses:
             is_computer = getattr(tu, "toolset_name", None) == "computer"
+            if tu.name != "notes":
+                self._notes_only = False
             if interrupted:
                 results.append(self._result(tu, INTERRUPT_TEXT[interrupted], is_error=True, computer=is_computer))
                 continue
@@ -676,6 +790,7 @@ class Agent:
                         self.overlay.set_action(describe_action(tu.name, params))
                     if tu.name not in READ_ONLY_ACTIONS:
                         self.overlay.clear_annotations()
+                        self.overlay.clear_ink()
                 try:
                     blocks = self.computer.run(tu.name, tu.input)
                     if tu.name == "type" and self._task is not None and params.get("text"):
@@ -705,6 +820,25 @@ class Agent:
                            "input": tu.input if isinstance(tu.input, dict) else {}})
                 text, is_error = self._annotate(tu)
                 results.append(self._result(tu, text, is_error=is_error, computer=False))
+                last_was_image = False
+            elif tu.name == "notes":
+                params = tu.input if isinstance(tu.input, dict) else {}
+                self.emit({"type": "action", "name": "notes", "input": params})
+                try:
+                    if self.notes is None:
+                        raise ValueError("the notes card is not available")
+                    results.append(self._result(tu, self.notes.apply(params), computer=False))
+                    self._acted = True  # a command done; closing words like 已记下 are not needed
+                    if self._notes_only is None:
+                        self._notes_only = True
+                except ValueError as e:
+                    results.append(self._result(tu, f"Error: {e}.", is_error=True, computer=False))
+                    self._notes_only = False
+                last_was_image = False
+            elif tu.name == "ask_claude_code":
+                params = tu.input if isinstance(tu.input, dict) else {}
+                self.emit({"type": "action", "name": "ask_claude_code", "input": params})
+                results.append(self._result(tu, *self._ask_claude_code(params), computer=False))
                 last_was_image = False
             elif tu.name == "view_screenshot":
                 n = (tu.input or {}).get("number") if isinstance(tu.input, dict) else None
@@ -765,13 +899,14 @@ class Agent:
         """Validate an annotate call and hand it to the overlay. Returns (result text, is_error)."""
         p = tu.input if isinstance(tu.input, dict) else {}
         items = p.get("items")
-        if not isinstance(items, list) or not items:
+        clear, keep = bool(p.get("clear")), bool(p.get("keep"))
+        if not isinstance(items, list) or (not items and not clear):
             return "Error: items must be a non-empty list.", True
         if self.overlay is None:
             return "Drawing on the screen is not available here. Describe the location in words instead.", True
         out: list[dict] = []
         c = self.computer
-        for i, it in enumerate(items[:12]):
+        for i, it in enumerate(items[:16]):
             if not isinstance(it, dict):
                 return f"Error: items[{i}] must be an object.", True
             kind = it.get("kind")
@@ -791,6 +926,24 @@ class Agent:
                     region = (x0, y0, x1, y1)
                 if it.get("coordinate") is not None:
                     point = c.to_screen(it["coordinate"])
+                if kind == "arrow":
+                    if point is None or it.get("from") is None:
+                        raise ActionError("an arrow needs from and coordinate")
+                    out.append({"kind": "arrow", "from": c.to_screen(it["from"], "from"), "point": point,
+                                "text": text[:40]})
+                    continue
+                if kind == "highlight":
+                    if region is None:
+                        raise ActionError("a highlight needs region")
+                    out.append({"kind": "highlight", "region": region, "text": text[:40]})
+                    continue
+                if kind == "pen":
+                    pts = it.get("points")
+                    if not isinstance(pts, list) or len(pts) < 2:
+                        raise ActionError("a pen line needs at least 2 points")
+                    out.append({"kind": "pen", "points": [c.to_screen(q, "points") for q in pts[:120]],
+                                "text": text[:40]})
+                    continue
                 if kind == "box":
                     if region is None:
                         raise ActionError("a box needs region")
@@ -809,11 +962,30 @@ class Agent:
                         note["point"] = point
                     out.append(note)
                 else:
-                    raise ActionError("kind must be box, point or note")
+                    raise ActionError("kind must be box, point, note, arrow, highlight or pen")
             except ActionError as e:
                 return f"Error in items[{i}]: {e}. Nothing was drawn.", True
-        self.overlay.annotate(out, spotlight=bool(p.get("spotlight")))
-        return "Shown to the user.", False
+        if clear:
+            self.overlay.clear_annotations(everything=True)
+        if out:
+            self.overlay.annotate(out, spotlight=bool(p.get("spotlight")), keep=keep)
+        if not out:
+            return "Cleared.", False
+        return ("Shown to the user; it stays until they clear it." if keep else "Shown to the user."), False
+
+    def _ask_claude_code(self, p: dict) -> tuple[str, bool]:
+        task = p.get("task").strip() if isinstance(p.get("task"), str) else ""
+        if not task:
+            return "Error: task is empty.", True
+        if self.thinker is None:
+            return "Background Claude Code is not set up here. Do the task yourself or tell the user.", True
+        follow = p.get("follow_up") if isinstance(p.get("follow_up"), int) else None
+        try:
+            jid = self.thinker.start(task, str(p.get("context") or ""), follow)
+        except Exception as e:
+            return f"Error: could not start Claude Code: {e}", True
+        return (f"Started as job #{jid}. The report will arrive later as a [Background] message. Tell the user "
+                "in a few words that Claude Code is working on it, and stop."), False
 
     def _ask_confirmation(self, tu) -> bool:
         params = tu.input if isinstance(tu.input, dict) else {}
@@ -907,9 +1079,13 @@ class Agent:
 
     def _quiet(self, final: str) -> bool:
         """A command's closing words are not worth saying: the user watched it happen."""
+        if self._background:
+            return not final.strip()
         if is_ack(final):
             return True
         asks = "".join(self._task["asks"]) if self._task else ""
+        if self._notes_only and not _QUESTION.search(asks):
+            return True  # the card shows the note
         return (self._acted and not _QUESTION.search(asks) and len(final.strip()) <= 60
                 and not _NOT_DONE.search(final))
 

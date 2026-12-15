@@ -13,7 +13,10 @@ English | [简体中文](README.zh-CN.md)
 On 2026/12/15 OpenAI released Skydive, which lets ChatGPT operate your computer in real time while you talk to it. I wanted Claude to have something similar, so I built Claude4Dive. It uses the computer use capability of the Claude API, with a few improvements on top:
 
 - **Claude has its own pointer**: it clicks and scrolls with an orange pointer and leaves your mouse alone, so you can keep using the computer while it works.
-- **On-screen canvas**: a transparent layer where Claude can draw boxes, marks and notes. You see them; Claude's screenshots don't.
+- **On-screen canvas**: a transparent layer where Claude can draw boxes, markers, arrows, highlights, freehand lines and notes. You see them; Claude's screenshots don't. Ask for a drawing to stay and it stays until you say "清除标注" (clear).
+- **Notes card**: a card pinned at the top-left of the screen. Say "记一下…" (note this), "把第二条删掉" (remove the second) or "清空笔记" (clear); notes survive restarts.
+- **Your pen**: press `Ctrl` + `Alt` + `D`, circle what you want to ask about, then just ask "这个是什么" (what is this?). Your red strokes are drawn into the screenshot Claude sees.
+- **Background Claude Code**: work that needs long thinking, web research or code to compute something goes to Claude Code on another computer, in the background, while Claude keeps operating the screen. When it is done, Claude tells you the conclusion and puts the key points on the notes card.
 - **Point and ask**: your mouse position is sent along, so "this" and "here" mean what you are pointing at.
 - **Local speech recognition**: always listening, even with the panel minimized; you can talk to Claude while it is working.
 - **Model switching**: Opus 5.5 / Sonnet 5.5 / Haiku 5.5. Say "换成 Haiku" (switch to Haiku) for simple tasks that should be fast and cheap.
@@ -41,6 +44,7 @@ The path of one sentence: the microphone is always on, and speech is cut into se
   - **Recommended: [shuoshuo](https://github.com/AiChaosN/shuoshuo)**, a Qwen3-ASR-1.7B recognition server for a machine with an NVIDIA GPU (this PC, or another one on your LAN or Tailscale). It is more accurate for Mandarin and supports hotwords. If the shuoshuo client is installed, Claude4Dive reads its settings automatically.
   - **Built in: faster-whisper** (`large-v3-turbo`), running on this PC. Faster with an NVIDIA GPU, but the CPU works too. The first run downloads about 1.6 GB of model and about 2 GB of CUDA libraries. It also takes over automatically when shuoshuo cannot be reached.
 - **TTS (reading answers aloud)**: for now the panel uses the browser's built-in voices (Edge's neural voices), so nothing else needs to be deployed. A local TTS model can be added later for more natural voice feedback.
+- **Background Claude Code (optional)**: a computer with [Claude Code](https://code.claude.com) installed and signed in (Linux, macOS or WSL), the same one or another on your Tailscale network. See [Background Claude Code](#background-claude-code) below.
 
 ## Quick start
 
@@ -66,6 +70,10 @@ The path of one sentence: the microphone is always on, and speech is cut into se
 | Send messages | If you dictate the words ("你就说……", "tell him …"), Claude types and sends them. If Claude writes the reply ("回复一下，说说看法"), it drafts it in the input box, reads it to you, and sends after you confirm |
 | Confirm | Click the button, or say "确认 / 发吧 / 嗯，可以，就这样"; say "取消 / 算了吧 / 先别" to decline |
 | Read-aloud, on-screen card | Buttons in the panel, or say "关闭朗读 / 打开朗读", "关闭浮窗 / 打开浮窗" |
+| Drawing | "画个箭头指向…" (draw an arrow to…), "把这段高亮" (highlight this), "圈出来，一直留着" (circle it and keep it); "清除标注" clears everything, your strokes included |
+| Your pen | `Ctrl` + `Alt` + `D`, or say "打开画笔"; hold the left button to draw, right click to wipe, `Esc` to put it away. Then just ask; the pen is put away before Claude acts |
+| Notes card | "记一下…", "加一条…", "把第二条改成…", "清空笔记"; "隐藏笔记 / 显示笔记" to hide or show it |
+| Background Claude Code | "让 Claude Code 在后台查一下…" (have Claude Code look into … in the background); progress shows under the notes card, the full report in the panel and in `results/`; "取消后台任务" cancels |
 | Speed modes | Quick (low effort; no thinking on Sonnet / Haiku), Turbo (Opus only: fast mode at 2x price), Standard (medium effort) |
 
 ## Configuration (`.env`)
@@ -86,11 +94,29 @@ See [.env.example](.env.example) for everything. The common ones:
 | `CLAUDE4DIVE_LISTEN_WHILE_SPEAKING` | `1` | Keep listening while Claude reads aloud; `0` mutes the microphone meanwhile (for loud speakers) |
 | `CLAUDE4DIVE_MONITOR` | `primary` | Which monitor Claude works on: `primary`, or `1`, `2`, … |
 | `CLAUDE4DIVE_PORT` | `8766` | Local port (8765 is shuoshuo's) |
+| `CLAUDE4DIVE_THINKER` / `CLAUDE4DIVE_THINKER_TOKEN` | empty | Address and token of the background Claude Code server; see the next section |
+
+## Background Claude Code
+
+`thinker/` is a small HTTP server (Python standard library only) that runs on the computer where Claude Code is installed. When Claude4Dive calls `ask_claude_code`, it runs `claude -p` in a work folder and sends back progress and the final report.
+
+1. On that computer, run `thinker/run.sh`. By default it listens on `127.0.0.1` and the machine's Tailscale address, port 8770.
+2. On first run it creates a token and writes the two lines you need to `~/.config/claude4dive/thinker.env`. Copy them into Claude4Dive's `.env` and restart Claude4Dive.
+3. Run `.\start.bat --check`; a final line `OK    后台 Claude Code …` means it is connected.
+
+Defaults (all can be changed with the options in `./run.sh --help`):
+
+- Work folder `~/claude4dive-work`; each task keeps its files in a subfolder.
+- Permission mode `auto`: Claude Code may edit files, run commands and use the web, and its safety classifier blocks risky actions. Use `--permission-mode plan` for research only.
+- At most 30 minutes and $5 per task (billed to that computer's Claude Code sign-in), 2 at a time, `--effort high`.
+- A follow-up on the same topic continues the earlier Claude Code session.
 
 ## Privacy and safety
 
 - Screenshots and your instructions go to the Claude API. Audio goes only to the ASR you configured (shuoshuo or local Whisper; with `CLAUDE4DIVE_STT=browser`, the browser's online recognition).
 - The local server listens on `127.0.0.1` only and checks the origin, so other web pages cannot connect to it and control the PC.
+- The background Claude Code server can run commands on its computer, so every call needs its token, and by default it listens only on that computer itself and its Tailscale address, not the local network. The token is in `~/.config/claude4dive/thinker-token`; don't share it.
+- Notes are kept locally in `.claude4dive-notes.json` and `notes.md`, background reports in `results/`; none of them is tracked by git.
 - Text on screen (web pages, emails, chat messages) is treated as data, never as instructions. Claude does not type passwords, payment details or verification codes for you.
 - The task history is kept locally in `.claude4dive-history.jsonl`, and your key in `.env`. Neither file is tracked by git.
 - Each day's conversation is logged locally in `logs/YYYY-MM-DD.jsonl`: what you said or typed, what Claude wrote and did, and how long each step took. No screenshots. It is never uploaded, files older than 14 days are deleted, and `CLAUDE4DIVE_LOG=0` turns it off. It is there so you can see where an interaction went wrong, or send it to someone helping you.
