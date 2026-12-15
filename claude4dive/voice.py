@@ -23,6 +23,8 @@ from urllib.parse import urlparse
 
 import numpy as np
 
+from . import transcript
+
 SAMPLE_RATE = 16000
 FRAME = 480  # 30 ms at 16 kHz
 FRAME_SEC = FRAME / SAMPLE_RATE
@@ -588,6 +590,8 @@ class VoiceListener:
         took = time.perf_counter() - t0
         self.emit({"type": "mic_phase", "phase": "idle"})
         print(f"  [voice] {len(audio) / SAMPLE_RATE:.1f}s audio -> {took:.2f}s ({self.transcriber.kind}): {text!r}")
+        transcript.write("asr", audio_s=round(len(audio) / SAMPLE_RATE, 1), ms=round(took * 1000),
+                         engine=self.transcriber.kind, text=text)
         return text
 
     # ------------------------------------------------------------ holding for more
@@ -596,6 +600,7 @@ class VoiceListener:
         if text and self.duplex:
             if self._echo(text, ended - seconds):
                 print(f"  [voice] dropped as Claude's own voice: {text!r}")
+                transcript.write("echo_dropped", text=text)
                 text = ""
             elif self._speaking():
                 self._tts_end = time.monotonic()
@@ -633,6 +638,7 @@ class VoiceListener:
     def _send(self, parts: list[str]) -> None:
         if len(parts) > 1:
             print(f"  [voice] joined {len(parts)} pieces into one sentence")
+            transcript.write("joined", parts=parts)
         text = join_pieces(parts)
         if text:
             self.on_text(text)

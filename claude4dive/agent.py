@@ -18,6 +18,7 @@ import anthropic
 from .computer import ActionError, Interrupted, WindowsComputer
 from .config import MODELS, MODES, PRICES, ROOT, Settings
 from .hud import describe_action
+from . import transcript
 
 READ_ONLY_ACTIONS = {"screenshot", "zoom", "wait", "cursor_position"}  # everything else may change the screen
 
@@ -30,10 +31,10 @@ Speed matters. The user is watching and waiting:
 - Coordinates are in the pixel space of the screenshots you receive.
 
 How to talk to the user. Your final reply appears in a small card on screen and is read aloud:
-- Commands (open, click, search, type, play, switch, close, scroll and so on): just do them. Write nothing before or between routine actions (no "好的，我来…", no "我在地址栏输入…"). When done, reply with a few words, such as "好了。" or "已打开 B 站。" Do not describe the page you opened, list what is on it, or suggest next steps: the user can see it, and every extra word is read aloud and delays the next command.
+- Commands (open, click, search, type, play, switch, close, scroll and so on): just do them, silently. Write nothing before, between or after routine actions: no "好的，我来…", no "我在地址栏输入…", no "已打开 B 站。" or "好了。" at the end. The user watches the screen and a status line already shows that the task finished, so any words are wasted time. When the result of your last actions is predictable (opening a site or app, typing, a shortcut, switching windows, scrolling), call done in the same turn as those actions, so the task ends without another look at the screen. Otherwise look at the result, fix what went wrong, and end with no text once it is right.
 - Questions (what is this, where is X, which is better, what do you think): answer properly. Give the actual answer and, where it helps, your own view or a suggestion, in one to four short spoken sentences. When the answer is about something on screen, first call annotate to box or mark it, with a short note next to it, then reply.
 - Between actions, write at most a few words, and only when something unexpected happens or you have to choose.
-- If something blocked you, say what in one sentence and what the user can do.
+- If something blocked you or did not work, say what in one sentence and what the user can do. That is the only time a command gets a reply.
 - No markdown, lists or links in replies unless asked.
 - Everything you write is shown to the user and may be read aloud, including the few words between actions. Write it all in the user's language (Chinese unless they speak another language), for example 草稿写好了，请确认。 Never narrate your reasoning in English.
 
@@ -137,6 +138,29 @@ ANNOTATE_TOOL = {
     "eager_input_streaming": True,
 }
 
+DONE_TOOL = {
+    "name": "done",
+    "description": (
+        "End a command now, without looking at the screen again. Call it last, in the same turn as the final "
+        "actions of a command whose outcome is predictable, so the user does not wait for another round trip. "
+        "The task ends once the actions in this turn have run; if one of them fails, you get the error instead and "
+        "carry on. Not for questions, for anything you need to check, or in a turn with request_confirmation."
+    ),
+    "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+}
+
+# A command's reply that only says it is done: not worth showing or reading aloud.
+_ACK_VERBS = ("打开|关闭|关掉|切换|切到|发送|发出|输入|填好|播放|暂停|搜索|跳转|进入|启动|保存|复制|粘贴|最小化|最大化|"
+              "还原|滚动|点击|点开|返回|刷新|退出|删除|调整|调好|设置|设好")
+_ACK = re.compile(rf"^(好了|好的|好|ok|done|搞定了?|完成了?|已完成|已经?好了|"
+                  rf"已经?({_ACK_VERBS})[^。！!？?\n]{{0,24}}|[^。！!？?\n]{{1,24}}已经?({_ACK_VERBS})(好)?了?)"
+                  r"[。.!！]?$", re.I)
+
+
+def is_ack(text: str) -> bool:
+    return not text.strip() or bool(_ACK.match(text.strip()))
+
+
 CONFIRM_TOOL = {
     "name": "request_confirmation",
     "description": (
@@ -210,7 +234,7 @@ def build_params(model: str, mode_key: str, messages: list, own_cursor: bool = T
         model=model,
         max_tokens=32000,
         system=system_prompt(own_cursor, confirm),
-        tools=[COMPUTER_TOOLSET, CONFIRM_TOOL, ANNOTATE_TOOL],
+        tools=[COMPUTER_TOOLSET, CONFIRM_TOOL, ANNOTATE_TOOL, DONE_TOOL],
         messages=messages,
         thinking=thinking,
         output_config={"effort": mode["effort"]},
@@ -296,6 +320,9 @@ class Agent:
         self._confirm_event = threading.Event()
         self._confirm_ok = False
         self._task: Optional[dict] = None  # the journal entry being built for the current task
+        self._task_cost0 = 0.0
+        self._first_token: Optional[float] = None
+        self._done_called = False
 
     # ------------------------------------------------------------ public API
     @property
@@ -318,6 +345,7 @@ class Agent:
         else:
             self._task = {"ts": time.time(), "time": time.strftime("%Y-%m-%d %H:%M"), "asks": [text],
                           "typed": [], "confirms": [], "reply": None, "model": self.model}
+            self._task_cost0 = self.usage["cost"]
         self.emit({"type": "user", "text": text})
         self._start(text)
 
@@ -405,7 +433,7 @@ class Agent:
             where = (f"The user's mouse pointer is at {list(pointer)}, drawn as a white arrow on this screenshot."
                      if pointer else "The user's mouse pointer is on another monitor.")
             spoken = (text or "") + "".join(late)
-            lang = (" （用中文。如果是命令：直接做，不解说步骤，做完只回几个字。如果是问题：再好好回答。）"
+            lang = (" （用中文。如果是命令：直接做，不解说，做完不用回复。如果是问题：再好好回答。）"
                     if _CJK.search(spoken) else "")
             content.append({"type": "text", "text": f"Current screen. {where}{lang}"})
             content.extend(self.computer.screenshot_blocks(mark_pointer=pointer))
@@ -459,6 +487,8 @@ class Agent:
             task["reply"] = "被用户停止了" if self.stop_event.is_set() else "没有完成"
         task["typed"] = task["typed"][-8:]
         _append_journal(task)
+        transcript.write("task_end", secs=round(time.time() - task["ts"], 1), reply=task["reply"],
+                         cost=round(self.usage["cost"] - self._task_cost0, 4))
 
     def _loop(self) -> None:
         while True:
@@ -466,12 +496,15 @@ class Agent:
                 self.emit({"type": "notice", "text": "已停止。"})
                 return
             self._set_state("thinking")
+            t0 = time.perf_counter()
+            self._first_token = None
             response = self._stream_turn()
             if response is None:  # stopped mid-stream; the partial turn is dropped
                 self.emit({"type": "notice", "text": "已停止。"})
                 return
             self.messages.append({"role": "assistant", "content": response.content})
             self._account(response)
+            self._log_turn(response, t0)
 
             tool_uses = [b for b in response.content if b.type == "tool_use"]
 
@@ -487,7 +520,10 @@ class Agent:
                 final = "".join(b.text for b in response.content if b.type == "text").strip()
                 if self._task is not None:
                     self._task["reply"] = final or "完成。"
-                self.emit({"type": "final", "text": final or "完成。"})
+                if is_ack(final):  # a finished command: nothing worth saying
+                    self.emit({"type": "final", "text": "", "silent": True})
+                else:
+                    self.emit({"type": "final", "text": final})
                 late = self._drain_steer()
                 if not late:
                     return
@@ -503,7 +539,16 @@ class Agent:
                 ])
                 continue
 
+            self._done_called = False
             results, interrupted = self._execute(tool_uses)
+            if self._done_called and not interrupted:
+                # Claude ended the command in the same turn as its last actions. The results still go to Claude,
+                # at the start of the next request.
+                self._append_user(results)
+                if self._task is not None:
+                    self._task["reply"] = "完成。"
+                self.emit({"type": "final", "text": "", "silent": True})
+                return
             if interrupted:
                 self.pending = results
                 if interrupted == "takeover":
@@ -550,6 +595,8 @@ class Agent:
             for event in stream:
                 if self.stop_event.is_set():
                     return None
+                if self._first_token is None:
+                    self._first_token = time.perf_counter()
                 etype = event.type
                 if etype == "content_block_start":
                     block = event.content_block
@@ -616,6 +663,16 @@ class Agent:
                 text, is_error = self._annotate(tu)
                 results.append(self._result(tu, text, is_error=is_error, computer=False))
                 last_was_image = False
+            elif tu.name == "done":
+                asked = any(t.name == "request_confirmation" for t in tool_uses)
+                with self._steer_lock:
+                    spoke = bool(self._steer)  # you added something while it worked: let Claude see it
+                if asked or spoke or tu is not tool_uses[-1]:
+                    results.append(self._result(tu, "Not ended: look at the screen and carry on.", computer=False))
+                else:
+                    self._done_called = True
+                    results.append(self._result(tu, "Ended.", computer=False))
+                last_was_image = False
             elif tu.name == "request_confirmation":
                 approved = self._ask_confirmation(tu)
                 if self._task is not None:
@@ -637,7 +694,10 @@ class Agent:
 
         # Attach a fresh screenshot to the last successful action, which saves
         # Claude a round trip just to look at the result.
-        if not interrupted and not failed and last_ok_computer is not None and not last_was_image:
+        if self._done_called and (interrupted or failed):
+            self._done_called = False
+        if (not interrupted and not failed and not self._done_called and last_ok_computer is not None
+                and not last_was_image):
             if self.stop_event.wait(self.settings.settle):
                 interrupted = "stopped"
             else:
@@ -726,6 +786,25 @@ class Agent:
         if is_error:
             block["is_error"] = True
         return block
+
+    def _log_turn(self, response, t0: float) -> None:
+        """One API round trip in the local log: how long it took, what Claude wrote and which tools it called."""
+        u = response.usage
+        tools = []
+        for b in response.content:
+            if b.type == "tool_use":
+                args = b.input if isinstance(b.input, dict) else {}
+                tools.append({"name": b.name, **{k: v for k, v in args.items() if k != "screenshot"}})
+        transcript.write(
+            "turn", model=getattr(response, "model", self.model), mode=self.mode,
+            secs=round(time.perf_counter() - t0, 2),
+            first_token_s=round(self._first_token - t0, 2) if self._first_token else None,
+            stop=response.stop_reason,
+            text="".join(b.text for b in response.content if b.type == "text").strip(),
+            notes=" ".join((getattr(b, "thinking", "") or "").strip() for b in response.content
+                           if b.type == "thinking").strip(),
+            tools=tools, out=getattr(u, "output_tokens", 0), cache_read=getattr(u, "cache_read_input_tokens", 0),
+            cache_write=getattr(u, "cache_creation_input_tokens", 0), speed=getattr(u, "speed", None))
 
     def _account(self, response) -> None:
         u = response.usage

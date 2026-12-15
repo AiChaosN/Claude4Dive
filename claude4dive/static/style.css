@@ -114,6 +114,7 @@ body[data-state="acting"] .vision { border-color: rgba(217, 119, 87, 0.55); box-
 .msg.user { align-self: flex-end; background: var(--surface-2); border-bottom-right-radius: 4px; }
 .msg.user .tag { display: block; font-size: 11px; color: var(--accent); margin-bottom: 1px; }
 .msg.claude { align-self: flex-start; background: var(--surface); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.msg.claude.quiet { color: var(--faint); font-size: 12px; padding: 4px 10px; }
 .msg.claude .took { display: block; margin-top: 4px; font-size: 11px; color: var(--faint); }
 
 .progress { color: var(--muted); font-size: 13px; display: flex; gap: 8px; padding: 0 2px; }

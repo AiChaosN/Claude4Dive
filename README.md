@@ -17,7 +17,7 @@ On 2026/12/15 OpenAI released Skydive, which lets ChatGPT operate your computer 
 - **Point and ask**: your mouse position is sent along, so "this" and "here" mean what you are pointing at.
 - **Local speech recognition**: always listening, even with the panel minimized; you can talk to Claude while it is working.
 - **Model switching**: Opus 5.5 / Sonnet 5.5 / Haiku 5.5. Say "换成 Haiku" (switch to Haiku) for simple tasks that should be fast and cheap.
-- **Does more, says less**: commands are carried out silently and end with a short "done"; questions get a proper answer.
+- **Does more, says less**: commands are carried out silently, with no "done" at the end; for predictable ones Claude ends in the same turn as its last action, skipping a round trip. Questions get a proper answer.
 - **Subtitles**: what you said, Claude's progress and its answer appear at the bottom centre of the screen in a framed box, like film subtitles.
 - **Sensible confirmations**: a clear request is carried out directly. It asks first when money is involved, when something is deleted permanently, for account and security settings, or when Claude wrote the content itself (for example a reply on your behalf).
 - **Remembers what it did**: after a restart or a new conversation, "cancel the meeting you booked earlier" still finds the right one.
@@ -81,6 +81,7 @@ See [.env.example](.env.example) for everything. The common ones:
 | `SHUOSHUO_SERVER` / `SHUOSHUO_TOKEN` | empty | shuoshuo server address and token; read from the shuoshuo client's `config.ini` when empty |
 | `CLAUDE4DIVE_VOICE_HOLD` | `1.0` | After a 1-second pause cuts a piece, wait this long before sending; keep talking and the pieces are joined. Lower it if it feels slow; `0` sends at once |
 | `CLAUDE4DIVE_HUD_POS` | `bottom-center` | Where the subtitles go: `bottom-center` or `top-center`; a corner (`bottom-right`, `top-left`, …) gives the older small card |
+| `CLAUDE4DIVE_LOG` | `1` | Keep the local conversation log in `logs/`; `0` turns it off |
 | `CLAUDE4DIVE_LISTEN_WHILE_SPEAKING` | `1` | Keep listening while Claude reads aloud; `0` mutes the microphone meanwhile (for loud speakers) |
 | `CLAUDE4DIVE_MONITOR` | `primary` | Which monitor Claude works on: `primary`, or `1`, `2`, … |
 | `CLAUDE4DIVE_PORT` | `8766` | Local port (8765 is shuoshuo's) |
@@ -91,6 +92,7 @@ See [.env.example](.env.example) for everything. The common ones:
 - The local server listens on `127.0.0.1` only and checks the origin, so other web pages cannot connect to it and control the PC.
 - Text on screen (web pages, emails, chat messages) is treated as data, never as instructions. Claude does not type passwords, payment details or verification codes for you.
 - The task history is kept locally in `.claude4dive-history.jsonl`, and your key in `.env`. Neither file is tracked by git.
+- Each day's conversation is logged locally in `logs/YYYY-MM-DD.jsonl`: what you said or typed, what Claude wrote and did, and how long each step took. No screenshots. It is never uploaded, files older than 14 days are deleted, and `CLAUDE4DIVE_LOG=0` turns it off. It is there so you can see where an interaction went wrong, or send it to someone helping you.
 - It works on your real desktop, not in a sandbox. If anything looks wrong, press `Esc` twice or say "停".
 
 ## Known limitations

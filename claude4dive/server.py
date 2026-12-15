@@ -24,10 +24,12 @@ from .config import MODELS, MODES, ROOT, Settings, find_shuoshuo
 from .hotkeys import Hotkeys
 from .hud import HudController
 from .overlay import Overlay
+from . import transcript
 
 STATIC = Path(__file__).resolve().parent / "static"
 STATE_FILE = ROOT / ".claude4dive-state.json"  # remembers the model and speed mode you picked
 settings = Settings()
+transcript.configure(settings.log)
 
 
 def _load_state() -> dict:
@@ -64,6 +66,7 @@ class Hub:
         self.hud: HudController | None = None
 
     def emit(self, msg: dict) -> None:  # any thread
+        transcript.event(msg)
         if self.hud is not None:
             try:
                 self.hud.on_event(msg)
@@ -185,11 +188,12 @@ def is_quick(text: str) -> bool:
     return bool((state in ("thinking", "acting") and STOP.match(bare)) or (state == "paused" and RESUME.match(bare)))
 
 
-def route_text(text: str) -> None:
+def route_text(text: str, source: str = "voice") -> None:
     """Spoken (or typed) text: a quick command, a confirmation, or a task for Claude."""
     assert agent is not None
     bare = _PUNCT.sub("", text)
     state = agent.state
+    transcript.write("input", source=source, text=text, agent_state=state)
     if state == "waiting_confirm":
         if _is_answer(YES, bare):
             hub.emit({"type": "notice", "text": f"听到“{bare}”，已允许。"})
@@ -444,7 +448,7 @@ async def ws_endpoint(ws: WebSocket):
                 continue
             kind = msg.get("type")
             if kind == "task":
-                route_text(str(msg.get("text", ""))[:4000])
+                route_text(str(msg.get("text", ""))[:4000], source="typed")
             elif kind == "stop":
                 agent.stop()
             elif kind == "resume":

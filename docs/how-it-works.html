@@ -323,7 +323,7 @@ footer a{color:var(--grey)}
         <h3>几处为速度和稳定做的设计</h3>
         <ul class="tight">
           <li><b>自动截图</b>：每批动作执行完等 0.4 秒，截一张新图塞进最后一个动作的结果里，Claude 不用再专门调用一次 screenshot，每一步省一次往返。</li>
-          <li><b>少说话</b>：系统提示把指令分成两类。下命令时只做不说，动作之间也不解说，做完一句“好了”，也不介绍打开的页面（每多一个字都要多生成、多朗读，下一条命令就要多等）；问问题时认真回答，可以给出自己的看法，涉及屏幕上的东西就先用 <code>annotate</code> 框出来。字幕只显示“第 3 步 · 输入‘…’”这样的进度。</li>
+          <li><b>少说话</b>：系统提示把指令分成两类。下命令时只做不说，动作之间不解说，做完也不回复，字幕上只闪一下“完成 · 几步 · 几秒”（每多一个字都要多生成、多朗读，下一条命令就要多等）。结果可以预料的命令，Claude 在最后一批动作里一起调用 <code>done</code> 工具，动作执行完就结束，不再截图、不再多调一次 API；这些动作的结果在下一次请求开头补给它。问问题时认真回答，可以给出自己的看法，涉及屏幕上的东西就先用 <code>annotate</code> 框出来。字幕只显示“第 3 步 · 输入‘…’”这样的进度。</li>
           <li><b>上下文</b>：旧截图由服务端的 context editing 清掉，客户端从不改历史，这样不会破坏 preserved thinking；系统提示和工具定义走 prompt caching。跨对话的记忆见<a href="#memory">记忆与确认</a>。</li>
           <li><b>语言</b>：用户说中文时，每条新指令都附一句“请用中文回复”，小模型不会中途切成英文。</li>
           <li><b>打断</b>：停下或接管时，还没执行的动作会补上“未执行”的结果先存着，下一句话或“继续”时一起发回去，对话不会断。</li>
@@ -335,7 +335,7 @@ footer a{color:var(--grey)}
         <h3>Choices made for speed and robustness</h3>
         <ul class="tight">
           <li><b>Automatic screenshots</b>: 0.4 s after each batch, a fresh screenshot is attached to the last action's result, so Claude never spends a turn asking for one.</li>
-          <li><b>Says little</b>: the system prompt separates commands from questions. A command is carried out without narrating the steps or describing the page it opened, and ends with a short "done" (every extra word is generated and read aloud, so the next command waits longer); a question gets a real answer, with Claude's own view, and anything on screen is marked with <code>annotate</code> first. The subtitles only show progress such as "step 3 · typing '…'".</li>
+          <li><b>Says little</b>: the system prompt separates commands from questions. A command is carried out without narrating the steps, and gets no reply at the end: the subtitles just flash "done · steps · seconds" (every extra word is generated and read aloud, so the next command waits longer). When the outcome is predictable, Claude calls a <code>done</code> tool in the same turn as its last actions, so the task ends once they run, with no extra screenshot or API call; their results are handed back at the start of the next request. A question gets a real answer, with Claude's own view, and anything on screen is marked with <code>annotate</code> first. The subtitles only show progress such as "step 3 · typing '…'".</li>
           <li><b>Context</b>: old screenshots are cleared by server-side context editing and the client never rewrites history, so preserved thinking stays valid; the system prompt and tools are prompt-cached. Memory across conversations is covered under <a href="#memory">Memory</a>.</li>
           <li><b>Language</b>: when you speak Chinese, each new instruction carries a short "reply in Chinese" note, so smaller models do not drift into English.</li>
           <li><b>Interruptions</b>: when you stop or take over, actions not yet run get a "not executed" result that is held and sent with your next sentence or "continue", so the conversation stays valid.</li>
@@ -574,9 +574,9 @@ footer a{color:var(--grey)}
     { t: { zh: "自动截图，再来一轮", en: "Fresh screenshot, next round" }, n: ["desk", "shot", "agent", "api"], e: ["desk-shot", "shot-agent", "agent-api", "api-agent"],
       d: { zh: "每批动作后等 0.4 秒截新图，直接放进结果里发回去，一直循环到 Claude 不再调用工具。截图里不会出现浮窗。",
            en: "0.4 s after each batch a new screenshot is returned with the results, and the loop repeats until Claude stops calling tools. The on-screen overlays never appear in these screenshots." } },
-    { t: { zh: "回答、朗读、浮窗", en: "Answer, speak, show" }, n: ["agent", "panel", "hud", "vad"], e: ["agent-panel", "agent-hud", "mute"],
-      d: { zh: "下命令只回一句“好了”，问问题才展开回答。框选和说明画在屏幕画布上，回答显示在浮窗里并读出来；朗读时照常收音，自己的回声会被过滤，你一插话它就停下。这次任务记进本地日志。",
-           en: "A command gets a short \"done\"; a question gets a real answer. Boxes and notes are drawn on the screen canvas, the answer appears in the on-screen card and is read aloud; listening goes on, its own echo is filtered out, and talking over it stops it. The task is added to the local log." } },
+    { t: { zh: "回答、朗读、字幕", en: "Answer, speak, subtitles" }, n: ["agent", "panel", "hud", "vad"], e: ["agent-panel", "agent-hud", "mute"],
+      d: { zh: "下命令做完不回复，问问题才展开回答。框选和说明画在屏幕画布上，回答显示在屏幕下方的字幕里并读出来；朗读时照常收音，自己的回声会被过滤，你一插话它就停下。这次任务记进本地日志。",
+           en: "A command gets no reply; a question gets a real answer. Boxes and notes are drawn on the screen canvas, the answer appears in the subtitles at the bottom of the screen and is read aloud; listening goes on, its own echo is filtered out, and talking over it stops it. The task is added to the local log." } },
   ];
   const files = [
     ["start.bat", { zh: "找 Python、建虚拟环境、按需补装依赖、检查 key，然后启动；加 --check 只做自检", en: "Finds Python, creates the virtual environment, installs dependencies when needed, checks the key, then starts; with --check it only runs the self-check" }],
@@ -588,6 +588,7 @@ footer a{color:var(--grey)}
     ["claude4dive/voice.py", { zh: "收音、重采样、切句、等你说完再发、调说说识别（Whisper 备用）、朗读时静音", en: "Capture, resampling, sentence cutting, waiting for you to finish, shuoshuo recognition (Whisper as backup), muting while speaking" }],
     ["claude4dive/overlay.py", { zh: "三层透明画布：标注、Claude 的指针、浮窗；Win32 分层窗口 + Pillow 绘制", en: "Three transparent layers: marks, Claude's pointer, on-screen card; Win32 layered windows drawn with Pillow" }],
     ["claude4dive/hud.py", { zh: "把事件翻译成浮窗内容（第几步、在做什么、完成用时），到时间自动收起", en: "Turns events into card content (step, current action, time taken) and folds it away after a while" }],
+    ["claude4dive/transcript.py", { zh: "本地对话日志 logs/年-月-日.jsonl：你说的话、Claude 每一轮的用时和动作、最终回答，不存截图，14 天后删除", en: "Local conversation log, logs/YYYY-MM-DD.jsonl: what you said, each round trip's timing and actions, the final answer. No screenshots; deleted after 14 days" }],
     ["claude4dive/hotkeys.py", { zh: "全局热键：双击 Esc 停止，Ctrl+Alt+Space 开关麦克风", en: "Global hotkeys: double Esc to stop, Ctrl+Alt+Space to toggle the microphone" }],
     ["claude4dive/check.py", { zh: "用合成灰图把三个模型的各个模式各发一次，再检查说说服务", en: "Sends a synthetic grey image to each model and mode, then checks the shuoshuo server" }],
     ["claude4dive/static/", { zh: "面板页面：Claude 视野、动作流、确认卡片、朗读、浏览器识别（备用）", en: "The panel: Claude's view, action feed, confirmation card, read-aloud, browser recognition (backup)" }],

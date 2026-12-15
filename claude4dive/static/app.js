@@ -234,11 +234,12 @@ function handle(m) {
       const keys = Object.keys(turnBlocks).filter((k) => k.startsWith("t"));
       let b = keys.length ? turnBlocks[keys[keys.length - 1]] : null;
       if (!b) b = add(el("div", "msg claude"));
-      b.textContent = m.text;
+      b.textContent = m.text || "完成";
+      if (!m.text) b.classList.add("quiet");
       const t = elapsed();
       if (t && !replaying) b.appendChild(el("span", "took", `用时 ${t}s · ${actionCount} 个动作`));
       taskStart = 0;
-      if (!replaying) speak(m.text);
+      if (!replaying && m.text) speak(m.text);
       scrollDown();
       break;
     }

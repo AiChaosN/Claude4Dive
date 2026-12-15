@@ -89,6 +89,8 @@ class Settings:
     # Keep listening while Claude reads aloud (its echo is filtered out, and talking over it stops it).
     # 0: mute the microphone while it reads, for speakers in a room where the filter isn't enough.
     listen_while_speaking: bool = field(default_factory=lambda: _env_bool("CLAUDE4DIVE_LISTEN_WHILE_SPEAKING", True))
+    # Keep a local log of each conversation in logs/ (text and timings only, no screenshots).
+    log: bool = field(default_factory=lambda: _env_bool("CLAUDE4DIVE_LOG", True))
     mic: str = field(default_factory=lambda: os.getenv("CLAUDE4DIVE_MIC", ""))  # device name or index
     mic_on_start: bool = field(default_factory=lambda: _env_bool("CLAUDE4DIVE_MIC_ON_START", True))
     # Speech out (read Claude's answers aloud) and the floating HUD.

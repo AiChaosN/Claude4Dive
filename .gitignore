@@ -13,3 +13,4 @@ __pycache__/
 # local helper scripts and build outputs
 sync_to_windows.sh
 *.zip
+logs/
