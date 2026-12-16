@@ -54,11 +54,12 @@ WS_EX_NOACTIVATE = 0x08000000
 WDA_EXCLUDEFROMCAPTURE = 0x11
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
 HWND_TOPMOST = wintypes.HWND(-1)
-SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
+SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0004, 0x0010
 WM_NCHITTEST, WM_MOUSEACTIVATE, WM_APP = 0x0084, 0x0021, 0x8000
 WM_SETCURSOR, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN = 0x0020, 0x0200, 0x0201, 0x0202, 0x0204
 HTTRANSPARENT, HTCLIENT, MA_NOACTIVATE = -1, 1, 3
-GWL_EXSTYLE, IDC_CROSS = -20, 32515
+GWL_EXSTYLE, IDC_CROSS, IDC_SIZEALL = -20, 32515, 32646
+WM_RBUTTONUP, WM_CAPTURECHANGED = 0x0205, 0x0215
 INK = (235, 64, 52)  # the user's pen
 PM_REMOVE, QS_ALLINPUT = 0x0001, 0x04FF
 ULW_ALPHA, AC_SRC_ALPHA = 0x02, 0x01
@@ -131,6 +132,7 @@ _sig(_SetLong, [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t], ctypes.c_ssize_t
 _sig(_u32.SetCapture, [wintypes.HWND], wintypes.HWND)
 _sig(_u32.ReleaseCapture, [])
 _sig(_u32.LoadCursorW, [wintypes.HINSTANCE, ctypes.c_void_p], wintypes.HANDLE)
+_sig(_u32.GetCursorPos, [ctypes.POINTER(wintypes.POINT)])
 _sig(_u32.SetCursor, [wintypes.HANDLE], wintypes.HANDLE)
 
 
@@ -153,12 +155,13 @@ def _monitor_info(x: int, y: int) -> tuple[tuple[int, int, int, int], float]:
     return work, max(1.0, scale)
 
 
-_PEN: dict = {"hwnd": None, "handler": None}  # the window that catches the mouse in pen mode
+_HANDLERS: dict = {}  # hwnd -> handler(hwnd, msg, lparam): the pen catcher and the two movable cards
 
 
 def _wndproc(hwnd, msg, wparam, lparam):
-    if _PEN["handler"] is not None and hwnd == _PEN["hwnd"]:
-        r = _PEN["handler"](hwnd, msg, lparam)
+    handler = _HANDLERS.get(hwnd)
+    if handler is not None:
+        r = handler(hwnd, msg, lparam)
         if r is not None:
             return r
     if msg == WM_NCHITTEST:
@@ -346,6 +349,13 @@ def _shadowed(w: int, h: int, r: float, s: float, fill=CARD_BG, border=(255, 255
     return img, m
 
 
+def _tag(text: str, s: float, color=ACCENT) -> Image.Image:
+    """A small label in a shape's colour; dark letters on light colours."""
+    color = tuple(color)[:3]
+    lum = 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2]
+    return _pill(text, s, bg=color + (255,), fg=(25, 25, 25, 255) if lum > 170 else (255, 255, 255, 255), size=12.5)
+
+
 def _pill(text: str, s: float, bg=ACCENT + (255,), fg=(255, 255, 255, 255), size: float = 13) -> Image.Image:
     font = _font(size * s, bold=True)
     pad_x, pad_y = round(9 * s), round(4 * s)
@@ -471,13 +481,74 @@ def notes_image(title: str, items: list[str], s: float, jobs: Optional[list[str]
     return img, m, width, h
 
 
+# ----------------------------------------------------------------- drawing helpers
+HIGHLIGHT, HIGHLIGHT_EDGE = (255, 214, 10), (255, 196, 0)
+MAX_DRAWN = 60  # items per layer when Claude keeps adding
+_HOLE_KINDS = ("box", "highlight", "circle")  # what a spotlight leaves undimmed
+
+
+def _dashes(pts: list, on: float, off: float) -> list[list[tuple[float, float]]]:
+    """Split a polyline into dash pieces of length on, with gaps of length off."""
+    out, cur, left, drawing = [], [pts[0]], on, True
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        seg = math.hypot(bx - ax, by - ay)
+        pos = 0.0
+        while seg - pos > left:
+            pos += left
+            t = pos / seg if seg else 0
+            p = (ax + (bx - ax) * t, ay + (by - ay) * t)
+            if drawing:
+                cur.append(p)
+                out.append(cur)
+            cur = [p]
+            drawing, left = not drawing, off if drawing else on
+        left -= seg - pos
+        if drawing:
+            cur.append((bx, by))
+        else:
+            cur = [(bx, by)]
+    if drawing and len(cur) >= 2:
+        out.append(cur)
+    return out
+
+
+def _stroke(md: ImageDraw.ImageDraw, pts: list, width: float, dash: bool = False) -> None:
+    """A line through pts on a mask, with round ends; dashed if asked."""
+    width = max(1, round(width))
+    pieces = _dashes(pts, on=width * 2.4, off=width * 2.6) if dash else [pts]
+    r = width / 2
+    for piece in pieces:
+        if len(piece) < 2:
+            continue
+        md.line(piece, fill=255, width=width, joint="curve")
+        for x, y in (piece[0], piece[-1]):
+            md.ellipse((x - r, y - r, x + r, y + r), fill=255)
+
+
+def _valid_place(place):
+    """A remembered subtitle position, or None if it does not look like one."""
+    try:
+        fx, fy, edge = place
+        if 0 <= float(fx) <= 1 and 0 <= float(fy) <= 1 and edge in ("top", "bottom"):
+            return float(fx), float(fy), edge
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
 # ----------------------------------------------------------------- overlay
 class Overlay:
     def __init__(self, left: int, top: int, width: int, height: int, hud: bool = True,
-                 hud_pos: str = "bottom-center"):
+                 hud_pos: str = "bottom-center", places: Optional[dict] = None):
         self.left, self.top, self.width, self.height = left, top, width, height
         self.hud_enabled = hud
         self.hud_pos = hud_pos
+        # Where you dragged the subtitle card ("card") and the notes card ("notes"), as fractions of the
+        # work area: (x, y, edge). The subtitle keeps its centre x and its top or bottom edge; the notes
+        # card its top-left corner. None: the default spot.
+        places = places or {}
+        self.places = {k: _valid_place(places.get(k)) for k in ("card", "notes")}
+        self.on_moved = None  # callback(name, place or None) after you move or reset a card
         self.ok = False
         self.capture_safe = False  # True when Windows keeps every layer out of screenshots
         self.has_annotations = False
@@ -520,26 +591,30 @@ class Overlay:
     def clear_marks(self) -> None:
         self._put("clear_marks")
 
-    def annotate(self, items: list[dict], spotlight: bool = False, ttl: float = 120.0, keep: bool = False) -> None:
-        """items: {"kind": "box"|"point"|"note"|"arrow"|"highlight"|"pen", "region": (x0,y0,x1,y1),
-        "point": (x,y), "from": (x,y), "points": [(x,y), ...], "text": str}. keep: stays until cleared,
-        instead of going away when Claude acts or you give a new instruction."""
+    def annotate(self, items: list[dict], spotlight: bool = False, ttl: float = 120.0, keep: bool = False,
+                 append: bool = False) -> None:
+        """items: {"kind": one of KINDS, "region": (x0,y0,x1,y1), "point": (x,y), "from": (x,y),
+        "points": [(x,y), ...], "text": str, and optional style: "color"/"fill": (r,g,b),
+        "fill_opacity": 0..1, "width": 1..12, "dash": bool, "size": font size}, in screen pixels.
+        keep: stays until cleared, instead of going away when Claude acts or you give a new instruction.
+        append: add to what is drawn on that layer instead of replacing it."""
         if keep:
-            self.has_kept = bool(items)
+            self.has_kept = bool(items) or (append and self.has_kept)
         else:
-            self.has_annotations = bool(items)
-        self._put("annotate", list(items), bool(spotlight), float(ttl), bool(keep))
+            self.has_annotations = bool(items) or (append and self.has_annotations)
+        self._put("annotate", list(items), bool(spotlight), float(ttl), bool(keep), bool(append))
 
     def clear_annotations(self, everything: bool = False) -> None:
-        """The passing drawings; with everything, also the kept ones and your pen strokes."""
-        if self.has_annotations or (everything and (self.has_kept or self.has_ink())):
-            self.has_annotations = False
-            if everything:
-                self.has_kept = False
-                with self._ink_lock:
-                    self._strokes = []
-                self.ink_gen += 1
-            self._put("clear_ann", everything)
+        """The passing drawings; with everything, also the kept ones and your pen strokes.
+        Always sent: the overlay thread checks whether anything is drawn, so a stale flag here
+        can never leave a drawing on the screen."""
+        self.has_annotations = False
+        if everything:
+            self.has_kept = False
+            with self._ink_lock:
+                self._strokes = []
+            self.ink_gen += 1
+        self._put("clear_ann", everything)
 
     # Notes board: a card pinned in a corner that keeps short notes until they are removed.
     def notes(self, title: str, items: list[str]) -> None:
@@ -609,7 +684,10 @@ class Overlay:
             self.layers = (self.board, self.catcher, self.ink, self.note_card, self.fx, self.card)  # bottom to top
             self.capture_safe = all(layer.excluded for layer in self.layers)
             self._cross = _u32.LoadCursorW(None, ctypes.c_void_p(IDC_CROSS))
-            _PEN["hwnd"], _PEN["handler"] = self.catcher.hwnd, self._pen_event
+            self._move_cursor = _u32.LoadCursorW(None, ctypes.c_void_p(IDC_SIZEALL))
+            _HANDLERS[self.catcher.hwnd] = self._pen_event
+            _HANDLERS[self.card.hwnd] = lambda h, m, lp: self._drag_event("card", h, m)
+            _HANDLERS[self.note_card.hwnd] = lambda h, m, lp: self._drag_event("notes", h, m)
             self.work, self.s = _monitor_info(self.left + self.width // 2, self.top + self.height // 2)
             self._wake_hwnd = self.board.hwnd
         except Exception:
@@ -623,8 +701,11 @@ class Overlay:
         self.inactive_since = time.monotonic()
         self.ann: list[dict] = []
         self.ann_kept: list[dict] = []
-        self.spotlight = False
+        self.spot_pass = self.spot_kept = False  # spotlight asked for by the passing / kept drawing
         self.ann_until = 0.0
+        # The two cards you can drag: on-screen (x, y, w, h, margin), whether they take the mouse
+        # (only while Claude is not acting), and the grab offset during a drag.
+        self.mv = {k: {"geom": None, "grab": False, "drag": None} for k in ("card", "notes")}
         self.ann_rects: list[tuple] = []
         self.notes_title, self.notes_items, self.notes_shown = "笔记", [], True
         self.jobs: list[str] = []
@@ -656,7 +737,7 @@ class Overlay:
                     self.timers.remove((t, fn))
                     fn()
                 if self.ann and now > self.ann_until:
-                    self.ann, self.has_annotations = [], False
+                    self.ann, self.has_annotations, self.spot_pass = [], False, False
                     dirty |= {"board", "card"}
                 if self.ink_dirty:
                     self.ink_dirty = False
@@ -682,6 +763,7 @@ class Overlay:
                         layer.just_shown = False
                         if layer.shown:
                             layer.raise_top()
+                self._sync_card_grab()
                 dirty = set()
                 timeout = 16 if (animating or self.timers or self.drawing) else 250
                 _u32.MsgWaitForMultipleObjects(0, None, False, timeout, QS_ALLINPUT)
@@ -722,19 +804,28 @@ class Overlay:
             self.drags.clear()
             return {"fx"}
         if kind == "annotate":
-            _, items, spotlight, ttl, keep = cmd
+            _, items, spotlight, ttl, keep, append = cmd
+            spot = spotlight and any(i["kind"] in _HOLE_KINDS for i in items)
             if keep:
-                self.ann_kept = items
+                self.ann_kept = (self.ann_kept + items)[-MAX_DRAWN:] if append else items
+                self.spot_kept = spot or (append and self.spot_kept)
             else:
-                self.ann, self.ann_until = items, now + ttl
-            self.spotlight = spotlight and any(i["kind"] == "box" for i in items)
+                self.ann = (self.ann + items)[-MAX_DRAWN:] if append else items
+                self.ann_until = now + ttl
+                self.spot_pass = spot or (append and self.spot_pass)
             return {"board", "card"}
         if kind == "clear_ann":
-            self.ann = []
-            if cmd[1]:
-                self.ann_kept, self.spotlight = [], False
+            everything = cmd[1]
+            if everything:
+                self.ann, self.ann_kept = [], []
+                self.spot_pass = self.spot_kept = False
                 return {"board", "card", "ink"}
+            if not self.ann:
+                return set()  # nothing passing on screen: no redraw
+            self.ann, self.spot_pass = [], False
             return {"board", "card"}
+        if kind == "place_reset":
+            return {"card", "notes"}
         if kind == "notes":
             _, self.notes_title, self.notes_items = cmd
             return {"notes", "card"}
@@ -774,6 +865,7 @@ class Overlay:
     # ----- board: frame, annotations, spotlight
     def _render_board(self) -> None:
         items = self.ann_kept + self.ann
+        spotlight = (self.spot_kept and bool(self.ann_kept)) or (self.spot_pass and bool(self.ann))
         if not self.active and not items:
             self.ann_rects = []
             self.board.hide()
@@ -782,8 +874,8 @@ class Overlay:
         w, h = self.width, self.height - 1  # one pixel short so Windows never treats it as a full-screen app
         img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
-        boxes = [self._local_rect(i["region"]) for i in items if i["kind"] in ("box", "highlight")]
-        if self.spotlight:
+        boxes = [self._local_rect(i["region"]) for i in items if i["kind"] in _HOLE_KINDS]
+        if spotlight:
             d.rectangle((0, 0, w, h), fill=(0, 0, 0, 105))
             pad = round(6 * s)
             for x0, y0, x1, y1 in boxes:
@@ -794,24 +886,17 @@ class Overlay:
                 alpha = round(230 * (1 - i / depth) ** 2)
                 d.rectangle((i, i, w - 1 - i, h - 1 - i), outline=ACCENT + (alpha,))
         rects: list[tuple] = []
-        for item in items:
-            if item["kind"] == "highlight":
-                rects.append(self._draw_highlight(img, self._local_rect(item["region"]), item.get("text", "")))
-        for item in items:
-            if item["kind"] == "box":
-                rects.append(self._draw_box(img, self._local_rect(item["region"]), item.get("text", "")))
-            elif item["kind"] == "point":
-                rects.append(self._draw_point(img, self._local_pt(item["point"]), item.get("text", "")))
-            elif item["kind"] == "arrow":
-                rects.append(self._draw_arrow(img, self._local_pt(item["from"]), self._local_pt(item["point"]),
-                                              item.get("text", "")))
-            elif item["kind"] == "pen":
-                rects.append(self._draw_pen(img, [self._local_pt(p) for p in item["points"]], item.get("text", "")))
+        for item in items:  # in the order drawn, so a later shape lies on top of an earlier one
+            if item["kind"] != "note":
+                try:
+                    rects.append(self._draw_item(img, item))
+                except Exception:
+                    traceback.print_exc()
         for item in items:
             if item["kind"] == "note":
                 rects.append(self._draw_note(img, item, rects))
         self.ann_rects = [(r[0] + self.left, r[1] + self.top, r[2] + self.left, r[3] + self.top) for r in rects if r]
-        if self.active or self.spotlight:
+        if self.active or spotlight:
             self.board.show(img, self.left, self.top)
             return
         bbox = img.getbbox()
@@ -827,38 +912,123 @@ class Overlay:
     def _local_pt(self, p) -> tuple[int, int]:
         return p[0] - self.left, p[1] - self.top
 
-    def _draw_box(self, img: Image.Image, rect, label: str):
+    # ----- drawing: one item
+    def _draw_item(self, img: Image.Image, it: dict):
+        k, label = it["kind"], it.get("text", "")
+        if k == "box":
+            return self._draw_box(img, self._local_rect(it["region"]), label, it)
+        if k == "highlight":
+            return self._draw_highlight(img, self._local_rect(it["region"]), label, it)
+        if k == "circle":
+            return self._draw_circle(img, self._local_rect(it["region"]), label, it)
+        if k == "point":
+            return self._draw_point(img, self._local_pt(it["point"]), label, it)
+        if k == "arrow":
+            return self._draw_arrow(img, self._local_pt(it["from"]), self._local_pt(it["point"]), label, it)
+        if k == "line":
+            return self._draw_line(img, self._local_pt(it["from"]), self._local_pt(it["point"]), label, it)
+        if k in ("pen", "polygon"):
+            return self._draw_path(img, [self._local_pt(p) for p in it["points"]], label, it, closed=k == "polygon")
+        if k == "text":
+            return self._draw_text(img, self._local_pt(it["point"]), it)
+        return None
+
+    def _style(self, it: dict, color=ACCENT, width: float = 3, fill_opacity: float = 1.0):
+        """(line RGBA, line width in screen px, fill RGBA or None, dashed) for an item."""
+        op = it.get("opacity")
+        stroke = tuple(it.get("color") or color)[:3] + (255 if op is None else round(255 * float(op)),)
+        w = max(1, round(float(it.get("width") or width) * self.s))
+        fill = None
+        if it.get("fill") is not None:
+            a = it.get("fill_opacity")
+            fill = tuple(it["fill"])[:3] + (round(255 * (fill_opacity if a is None else float(a))),)
+        return stroke, w, fill, bool(it.get("dash"))
+
+    def _paint(self, img: Image.Image, bounds, fill_rgba, fill_fn, stroke_rgba, stroke_fn) -> None:
+        """Anti-aliased drawing: each function draws white on a supersampled mask covering
+        bounds (local pixels); the masks are coloured and laid on img, fill first."""
+        x0, y0 = max(0, math.floor(bounds[0])), max(0, math.floor(bounds[1]))
+        x1, y1 = min(img.width, math.ceil(bounds[2])), min(img.height, math.ceil(bounds[3]))
+        w, h = x1 - x0, y1 - y0
+        if w <= 0 or h <= 0:
+            return
+        ss = 3 if w * h <= 1_000_000 else 2 if w * h <= 4_000_000 else 1
+        tf = lambda p: ((p[0] - x0) * ss, (p[1] - y0) * ss)  # noqa: E731
+        for rgba, fn in ((fill_rgba, fill_fn), (stroke_rgba, stroke_fn)):
+            if rgba is None or fn is None or rgba[3] <= 0:
+                continue
+            m = Image.new("L", (w * ss, h * ss), 0)
+            fn(ImageDraw.Draw(m), tf, ss)
+            if ss > 1:
+                m = m.resize((w, h), Image.Resampling.LANCZOS)
+            if rgba[3] < 255:
+                m = m.point(lambda v, a=rgba[3]: v * a // 255)
+            layer = Image.new("RGBA", (w, h), tuple(rgba[:3]) + (0,))
+            layer.putalpha(m)
+            img.alpha_composite(layer, (x0, y0))
+
+    def _label_above(self, img: Image.Image, rect, label: str, color=ACCENT):
+        """A small label just above a shape (below it at the top edge); returns the bounds of both."""
         s = self.s
         x0, y0, x1, y1 = rect
-        g = round(10 * s)  # room for the glow
-        bw, bh = x1 - x0 + 2 * g, y1 - y0 + 2 * g
-        ss = 2
-        mask = Image.new("L", (bw * ss, bh * ss), 0)
-        md = ImageDraw.Draw(mask)
-        inner = (g * ss, g * ss, (bw - g) * ss - 1, (bh - g) * ss - 1)
-        r = min(round(8 * s) * ss, (inner[2] - inner[0]) // 2, (inner[3] - inner[1]) // 2)
-        md.rounded_rectangle(inner, radius=r, fill=34)
-        glow = (inner[0] - 4 * s * ss, inner[1] - 4 * s * ss, inner[2] + 4 * s * ss, inner[3] + 4 * s * ss)
-        md.rounded_rectangle(glow, radius=r + 4 * s * ss, outline=70, width=round(6 * s * ss))
-        md.rounded_rectangle(inner, radius=r, outline=255, width=round(3 * s * ss))
-        mask = mask.resize((bw, bh), Image.Resampling.LANCZOS)
-        layer = Image.new("RGBA", (bw, bh), ACCENT + (0,))
-        layer.putalpha(mask)
-        img.alpha_composite(layer, (max(0, x0 - g), max(0, y0 - g)), (max(0, g - x0), max(0, g - y0)))
-        rect_out = (x0, y0, x1, y1)
-        if label:
-            p = _pill(label, s)
-            px = max(0, min(x0, img.width - p.width))
-            py = y0 - p.height - round(6 * s)
-            if py < 0:
-                py = y0 + round(6 * s)
-                px = max(0, min(x0 + round(6 * s), img.width - p.width))
-            img.alpha_composite(p, (px, py))
-            rect_out = (min(x0, px), min(y0, py), max(x1, px + p.width), max(y1, py + p.height))
-        return rect_out
+        if not label:
+            return rect
+        p = _tag(label, s, color)
+        px = max(0, min(x0, img.width - p.width))
+        py = y0 - p.height - round(6 * s)
+        if py < 0:
+            py = y0 + round(6 * s)
+            px = max(0, min(x0 + round(6 * s), img.width - p.width))
+        img.alpha_composite(p, (px, py))
+        return (min(x0, px), min(y0, py), max(x1, px + p.width), max(y1, py + p.height))
 
-    def _draw_point(self, img: Image.Image, pt, label: str):
+    def _draw_box(self, img: Image.Image, rect, label: str, it: dict):
+        """A rectangle with a crisp line, optionally filled or dashed."""
+        color, lw, fill, dash = self._style(it)
+        x0, y0, x1, y1 = rect
+        r = min(round(3 * self.s), (x1 - x0) // 2, (y1 - y0) // 2)
+        pad = lw + 2
+
+        def fill_fn(md, tf, ss):
+            md.rounded_rectangle((*tf((x0, y0)), *tf((x1, y1))), radius=r * ss, fill=255)
+
+        def stroke_fn(md, tf, ss):
+            if dash:
+                path = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+                _stroke(md, [tf(p) for p in path], lw * ss, dash=True)
+            else:  # centre the line on the edge of region
+                h = lw / 2
+                md.rounded_rectangle((*tf((x0 - h, y0 - h)), *tf((x1 + h, y1 + h))), radius=(r + h) * ss,
+                                     outline=255, width=lw * ss)
+        self._paint(img, (x0 - pad, y0 - pad, x1 + pad, y1 + pad), fill, fill_fn, color, stroke_fn)
+        return self._label_above(img, rect, label, color[:3])
+
+    def _draw_circle(self, img: Image.Image, rect, label: str, it: dict):
+        """An ellipse filling region (a circle when the region is square)."""
+        color, lw, fill, dash = self._style(it)
+        x0, y0, x1, y1 = rect
+        pad = lw + 2
+
+        def fill_fn(md, tf, ss):
+            md.ellipse((*tf((x0, y0)), *tf((x1, y1))), fill=255)
+
+        def stroke_fn(md, tf, ss):
+            if dash:
+                cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+                n = max(48, round((rx + ry) / 4))
+                path = [(cx + rx * math.cos(2 * math.pi * i / n), cy + ry * math.sin(2 * math.pi * i / n))
+                        for i in range(n + 1)]
+                _stroke(md, [tf(p) for p in path], lw * ss, dash=True)
+            else:  # centre the line on the edge of region
+                h = lw / 2
+                md.ellipse((*tf((x0 - h, y0 - h)), *tf((x1 + h, y1 + h))), outline=255, width=lw * ss)
+        self._paint(img, (x0 - pad, y0 - pad, x1 + pad, y1 + pad), fill, fill_fn, color, stroke_fn)
+        return self._label_above(img, rect, label, color[:3])
+
+    def _draw_point(self, img: Image.Image, pt, label: str, it: dict):
         s = self.s
+        color = tuple(it.get("color") or ACCENT)[:3]
+        op = it.get("opacity")
         x, y = pt
         R = round(16 * s)
         ss = 3
@@ -869,13 +1039,15 @@ class Overlay:
         md.ellipse((c - R * ss, c - R * ss, c + R * ss, c + R * ss), fill=40, outline=255, width=round(3 * s * ss))
         md.ellipse((c - 4 * s * ss, c - 4 * s * ss, c + 4 * s * ss, c + 4 * s * ss), fill=255)
         m = m.resize((size, size), Image.Resampling.LANCZOS)
-        layer = Image.new("RGBA", (size, size), ACCENT + (0,))
+        if op is not None:
+            m = m.point(lambda v, a=round(255 * float(op)): v * a // 255)
+        layer = Image.new("RGBA", (size, size), color + (0,))
         layer.putalpha(m)
         ox, oy = x - size // 2, y - size // 2
         img.alpha_composite(layer, (max(0, ox), max(0, oy)), (max(0, -ox), max(0, -oy)))
         rect = (x - R, y - R, x + R, y + R)
         if label:
-            p = _pill(label, s)
+            p = _tag(label, s, color)
             px = x + R + round(6 * s)
             if px + p.width > img.width:
                 px = x - R - round(6 * s) - p.width
@@ -884,83 +1056,147 @@ class Overlay:
             rect = (min(rect[0], px), min(rect[1], py), max(rect[2], px + p.width), max(rect[3], py + p.height))
         return rect
 
-    def _label_at(self, img: Image.Image, x: int, y: int, label: str, rect: tuple) -> tuple:
-        p = _pill(label, self.s)
+    def _label_at(self, img: Image.Image, x: int, y: int, label: str, rect: tuple, color=ACCENT) -> tuple:
+        p = _tag(label, self.s, color)
         px = max(0, min(x, img.width - p.width))
         py = max(0, min(y, img.height - p.height))
         img.alpha_composite(p, (px, py))
         return (min(rect[0], px), min(rect[1], py), max(rect[2], px + p.width), max(rect[3], py + p.height))
 
-    def _draw_highlight(self, img: Image.Image, rect, label: str):
+    def _draw_highlight(self, img: Image.Image, rect, label: str, it: dict):
         s = self.s
         x0, y0, x1, y1 = rect
+        fill = tuple(it.get("fill") or it.get("color") or HIGHLIGHT)[:3]
+        a = it.get("fill_opacity", it.get("opacity"))
+        alpha = round(255 * (0.3 if a is None else float(a)))
+        edge = tuple(it.get("color") or (it.get("fill") or HIGHLIGHT_EDGE))[:3]
         layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        ImageDraw.Draw(layer).rounded_rectangle((x0, y0, x1, y1), radius=round(4 * s), fill=(255, 214, 10, 78),
-                                                outline=(255, 196, 0, 210), width=max(1, round(1.5 * s)))
+        ImageDraw.Draw(layer).rounded_rectangle((x0, y0, x1, y1), radius=round(4 * s), fill=fill + (alpha,),
+                                                outline=edge + (210,), width=max(1, round(1.5 * s)))
         img.alpha_composite(layer)
         out = (x0, y0, x1, y1)
         if label:  # after the end of the marked text, so it covers nothing
-            p_w = _pill(label, s).width
-            if x1 + round(8 * s) + p_w <= img.width:
-                out = self._label_at(img, x1 + round(8 * s), (y0 + y1) // 2 - round(13 * s), label, out)
+            tag = _tag(label, s, edge)
+            if x1 + round(8 * s) + tag.width <= img.width:
+                out = self._label_at(img, x1 + round(8 * s), (y0 + y1 - tag.height) // 2, label, out, edge)
             else:
-                out = self._label_at(img, x0, y1 + round(6 * s), label, out)
+                out = self._label_at(img, x0, y1 + round(6 * s), label, out, edge)
         return out
 
-    def _draw_arrow(self, img: Image.Image, start, end, label: str):
+    def _draw_arrow(self, img: Image.Image, start, end, label: str, it: dict):
+        """Like Snipaste's arrow: a shaft that widens from the tail to a solid head (uniform if dashed)."""
         s = self.s
+        color, lw, _, dash = self._style(it, width=4)
         (x0, y0), (x1, y1) = start, end
-        ss = 3
-        pad = round(24 * s)
-        bx0, by0 = min(x0, x1) - pad, min(y0, y1) - pad
-        bw, bh = abs(x1 - x0) + 2 * pad, abs(y1 - y0) + 2 * pad
-        m = Image.new("L", (bw * ss, bh * ss), 0)
-        md = ImageDraw.Draw(m)
-        ax, ay, bx, by = (x0 - bx0) * ss, (y0 - by0) * ss, (x1 - bx0) * ss, (y1 - by0) * ss
-        ang = math.atan2(by - ay, bx - ax)
-        head = 18 * s * ss
-        tip_back = (bx - head * 0.8 * math.cos(ang), by - head * 0.8 * math.sin(ang))
-        md.line((ax, ay, *tip_back), fill=255, width=round(4.5 * s * ss))
-        left = (bx - head * math.cos(ang - 0.45), by - head * math.sin(ang - 0.45))
-        right = (bx - head * math.cos(ang + 0.45), by - head * math.sin(ang + 0.45))
-        md.polygon([(bx, by), left, right], fill=255)
-        m = m.resize((bw, bh), Image.Resampling.LANCZOS)
-        layer = Image.new("RGBA", (bw, bh), ACCENT + (0,))
-        layer.putalpha(m)
-        img.alpha_composite(layer, (max(0, bx0), max(0, by0)), (max(0, -bx0), max(0, -by0)))
+        length = math.hypot(x1 - x0, y1 - y0) or 1.0
+        ux, uy = (x1 - x0) / length, (y1 - y0) / length
+        nx, ny = -uy, ux
+        head = min(max(16 * s, lw * 3.6), length * 0.6)
+        half = head * 0.42  # half the head's width
+        bx, by = x1 - ux * head, y1 - uy * head  # where the head starts
+        pad = head + lw
+
+        def stroke_fn(md, tf, ss):
+            if dash:
+                _stroke(md, [tf((x0, y0)), tf((bx + ux * 2, by + uy * 2))], lw * ss, dash=True)
+            else:
+                t0, t1 = lw * 0.25, lw * 0.6
+                md.polygon([tf((x0 + nx * t0, y0 + ny * t0)), tf((bx + nx * t1, by + ny * t1)),
+                            tf((bx - nx * t1, by - ny * t1)), tf((x0 - nx * t0, y0 - ny * t0))], fill=255)
+            md.polygon([tf((x1, y1)), tf((bx + nx * half, by + ny * half)), tf((bx + ux * head * 0.12, by + uy * head * 0.12)),
+                        tf((bx - nx * half, by - ny * half))], fill=255)
+        self._paint(img, (min(x0, x1) - pad, min(y0, y1) - pad, max(x0, x1) + pad, max(y0, y1) + pad),
+                    None, None, color, stroke_fn)
         out = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
         if label:  # at the tail, away from what the arrow points at
             out = self._label_at(img, x0 - round(10 * s) if x0 <= x1 else x0 - round(60 * s),
-                                 y0 - round(34 * s) if y0 >= y1 else y0 + round(8 * s), label, out)
+                                 y0 - round(34 * s) if y0 >= y1 else y0 + round(8 * s), label, out, color[:3])
         return out
 
-    def _draw_pen(self, img: Image.Image, pts: list, label: str):
+    def _draw_line(self, img: Image.Image, start, end, label: str, it: dict):
+        s = self.s
+        color, lw, _, dash = self._style(it, width=4)
+        (x0, y0), (x1, y1) = start, end
+        pad = lw + 2
+        self._paint(img, (min(x0, x1) - pad, min(y0, y1) - pad, max(x0, x1) + pad, max(y0, y1) + pad), None, None,
+                    color, lambda md, tf, ss: _stroke(md, [tf((x0, y0)), tf((x1, y1))], lw * ss, dash=dash))
+        out = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+        if label:
+            out = self._label_at(img, (x0 + x1) // 2 + round(8 * s), (y0 + y1) // 2 - round(30 * s), label, out,
+                                 color[:3])
+        return out
+
+    def _draw_path(self, img: Image.Image, pts: list, label: str, it: dict, closed: bool = False):
+        """pen: a freehand line (filled as a closed shape when it has a fill). polygon: closed."""
         s = self.s
         if len(pts) < 2:
             return None
-        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        ImageDraw.Draw(layer).line(pts, fill=ACCENT + (235,), width=max(3, round(4 * s)), joint="curve")
-        img.alpha_composite(layer)
+        color, lw, fill, dash = self._style(it, width=3 if closed else 4)
+        closed = closed or fill is not None
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        pad = lw + 2
+        path = pts + [pts[0]] if closed and pts[0] != pts[-1] else pts
+
+        def fill_fn(md, tf, ss):
+            md.polygon([tf(p) for p in pts], fill=255)
+        self._paint(img, (min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad), fill if len(pts) >= 3 else None,
+                    fill_fn, color, lambda md, tf, ss: _stroke(md, [tf(p) for p in path], lw * ss, dash=dash))
         out = (min(xs), min(ys), max(xs), max(ys))
         if label:
-            out = self._label_at(img, pts[-1][0] + round(8 * s), pts[-1][1] - round(14 * s), label, out)
+            if closed:
+                out = self._label_above(img, out, label, color[:3])
+            else:
+                out = self._label_at(img, pts[-1][0] + round(8 * s), pts[-1][1] - round(14 * s), label, out,
+                                     color[:3])
         return out
+
+    def _draw_text(self, img: Image.Image, pt, it: dict):
+        """Words written straight on the screen like a Snipaste text box: pt is their top-left corner.
+        A soft shadow (a light glow for dark text) keeps them readable on any background."""
+        s = self.s
+        color = tuple(it.get("color") or ACCENT)[:3]
+        op = it.get("opacity")
+        alpha = 255 if op is None else round(255 * float(op))
+        size = float(it.get("size") or 24) * s
+        font = _font(size, bold=bool(it.get("bold", True)))
+        lines = str(it.get("text", "")).split("\n")[:12]
+        asc, desc = font.getmetrics()
+        lh = round((asc + desc) * 1.18)
+        width = max((math.ceil(font.getlength(l)) for l in lines), default=0)
+        height = lh * (len(lines) - 1) + asc + desc
+        blur = max(1.5, size * 0.09)
+        pad = math.ceil(blur * 3)
+        x, y = pt
+        local = Image.new("RGBA", (width + 2 * pad, height + 2 * pad), color + (0,))
+        d = ImageDraw.Draw(local)
+        for i, line in enumerate(lines):
+            d.text((pad, pad + lh * i), line, font=font, fill=color + (255,))
+        mask = local.getchannel("A")
+        lum = 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2]
+        glow = (255, 255, 255) if lum < 90 else (0, 0, 0)
+        shadow = Image.new("RGBA", local.size, glow + (0,))
+        shadow.putalpha(mask.filter(ImageFilter.GaussianBlur(blur)).point(lambda v: min(255, v * 2) * 150 // 255))
+        shadow.alpha_composite(local)
+        if alpha < 255:
+            shadow.putalpha(shadow.getchannel("A").point(lambda v: v * alpha // 255))
+        ox, oy = x - pad, y - pad
+        img.alpha_composite(shadow, (max(0, ox), max(0, oy)), (max(0, -ox), max(0, -oy)))
+        return (x, y, x + width, y + height)
 
     def _draw_note(self, img: Image.Image, item: dict, taken: list):
         s = self.s
-        font = _font(15.5 * s)
-        width = round(340 * s)
-        pad = round(14 * s)
-        lines = _wrap(item.get("text", ""), font, width - 2 * pad, max_lines=10)
+        font = _font(13.5 * s)
+        width = round(280 * s)  # at most; a short note gets a card just as wide as its text
+        px, py = round(10 * s), round(7 * s)
+        lines = _wrap(item.get("text", ""), font, width - 2 * px, max_lines=8)
         asc, desc = font.getmetrics()
-        lh = round((asc + desc) * 1.32)
-        cw = min(width, max(round(font.getlength(l)) for l in lines) + 2 * pad) if lines else width
-        ch = lh * len(lines) + 2 * pad - (lh - asc - desc)
-        card, m = _shadowed(cw, ch, round(12 * s), s)
+        lh = round((asc + desc) * 1.28)
+        cw = min(width, max(round(font.getlength(l)) for l in lines) + 2 * px) if lines else width
+        ch = lh * len(lines) + 2 * py - (lh - asc - desc)
+        card, m = _shadowed(cw, ch, round(8 * s), s)
         cd = ImageDraw.Draw(card)
         for i, line in enumerate(lines):
-            cd.text((m + pad, m + pad + i * lh), line, font=font, fill=TEXT)
+            cd.text((m + px, m + py + i * lh), line, font=font, fill=TEXT)
         anchor = None
         if item.get("region"):
             anchor = self._local_rect(item["region"])
@@ -968,7 +1204,7 @@ class Overlay:
             x, y = self._local_pt(item["point"])
             anchor = (x - 8, y - 8, x + 8, y + 8)
         W, H = img.width, img.height
-        gap = round(18 * s)
+        gap = round(12 * s)
         if anchor:
             ax0, ay0, ax1, ay1 = anchor
             cy, cx = (ay0 + ay1) // 2 - ch // 2, (ax0 + ax1) // 2 - cw // 2
@@ -996,11 +1232,95 @@ class Overlay:
             tx = min(max(nx, anchor[0]), anchor[2])
             ty = min(max(ny, anchor[1]), anchor[3])
             d = ImageDraw.Draw(img)
-            d.line((nx, ny, tx, ty), fill=ACCENT + (230,), width=max(2, round(2 * s)))
+            lead = tuple(item.get("color") or ACCENT)[:3]
+            d.line((nx, ny, tx, ty), fill=lead + (230,), width=max(2, round(2 * s)))
             rr = round(4 * s)
-            d.ellipse((tx - rr, ty - rr, tx + rr, ty + rr), fill=ACCENT + (255,))
+            d.ellipse((tx - rr, ty - rr, tx + rr, ty + rr), fill=lead + (255,))
         img.alpha_composite(card, (best[0] - m, best[1] - m))
         return best
+
+    # ----- moving the cards: drag the subtitle or notes card while Claude is not acting; right click resets
+    def _clamp_card(self, x: int, y: int, w: int, h: int) -> tuple[int, int]:
+        l, t, r, b = self.work
+        return max(l, min(x, r - w)), max(t, min(y, b - h))
+
+    def _placed(self, name: str, w: int, h: int) -> Optional[tuple[int, int]]:
+        """Where a card goes if you are dragging it or dragged it before; None for its default spot."""
+        mv = self.mv[name]
+        if mv["drag"] is not None and mv["geom"]:
+            return self._clamp_card(mv["geom"][0], mv["geom"][1], w, h)
+        place = self.places.get(name)
+        if not place:
+            return None
+        l, t, r, b = self.work
+        fx, fy, edge = place
+        if name == "card":  # keeps its centre and the edge nearer the screen's edge, as its height changes
+            x, y = l + fx * (r - l) - w / 2, t + fy * (b - t) - (h if edge == "bottom" else 0)
+        else:
+            x, y = l + fx * (r - l), t + fy * (b - t)
+        return self._clamp_card(round(x), round(y), w, h)
+
+    def _sync_card_grab(self) -> None:
+        """A card takes the mouse only while it is shown and Claude is not acting. Claude cannot see the
+        cards in its screenshots, so while it works they must let every click through."""
+        for name, layer in (("card", self.card), ("notes", self.note_card)):
+            mv = self.mv[name]
+            want = bool(layer.shown and mv["geom"] and not self.active and not self.pen_on) or mv["drag"] is not None
+            if want != mv["grab"]:
+                mv["grab"] = want
+                layer.set_click_through(not want)
+
+    def _drag_event(self, name: str, hwnd, msg):
+        """Mouse messages for a movable card (overlay thread). None: default handling."""
+        mv = self.mv[name]
+        if msg == WM_NCHITTEST:
+            return HTCLIENT if mv["grab"] else HTTRANSPARENT
+        if not mv["grab"]:
+            return None
+        if msg == WM_SETCURSOR:
+            _u32.SetCursor(self._move_cursor)
+            return 1
+        pt = wintypes.POINT()
+        _u32.GetCursorPos(ctypes.byref(pt))
+        if msg == WM_LBUTTONDOWN and mv["geom"]:
+            mv["drag"] = (pt.x - mv["geom"][0], pt.y - mv["geom"][1])
+            _u32.SetCapture(hwnd)
+            return 0
+        if msg == WM_MOUSEMOVE and mv["drag"] is not None and mv["geom"]:
+            _, _, w, h, m = mv["geom"]
+            x, y = self._clamp_card(pt.x - mv["drag"][0], pt.y - mv["drag"][1], w, h)
+            mv["geom"] = (x, y, w, h, m)
+            _u32.SetWindowPos(hwnd, None, x - m, y - m, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+            if name == "notes":
+                self.notes_rect = (x, y, x + w, y + h)
+            return 0
+        if msg in (WM_LBUTTONUP, WM_CAPTURECHANGED) and mv["drag"] is not None:
+            mv["drag"] = None
+            if msg == WM_LBUTTONUP:
+                _u32.ReleaseCapture()
+            if mv["geom"]:
+                x, y, w, h, _ = mv["geom"]
+                l, t, r, b = self.work
+                W, H = (r - l) or 1, (b - t) or 1
+                if name == "card":
+                    edge = "bottom" if y + h / 2 > (t + b) / 2 else "top"
+                    place = ((x + w / 2 - l) / W, ((y + h) if edge == "bottom" else y) - t, edge)
+                    place = (place[0], place[1] / H, edge)
+                else:
+                    place = ((x - l) / W, (y - t) / H, "top")
+                self.places[name] = (round(place[0], 4), round(place[1], 4), place[2])
+                if self.on_moved:
+                    self.on_moved(name, self.places[name])
+            return 0
+        if msg == WM_RBUTTONUP:
+            self.places[name] = None
+            if self.on_moved:
+                self.on_moved(name, None)
+            self._put("place_reset")
+            return 0
+        if msg in (WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_MOUSEMOVE):
+            return 0
+        return None
 
     # ----- your pen
     def _pen_event(self, hwnd, msg, lparam):
@@ -1071,13 +1391,15 @@ class Overlay:
         if not (items or self.jobs):
             self.notes_rect = None
             self.note_card.hide()
+            self.mv["notes"]["geom"] = None
             return
         img, m, w, h = notes_image(self.notes_title, items, self.s, self.jobs)
         l, t, r, b = self.work
         gap = round(16 * self.s)
-        x, y = l + gap, t + gap
+        x, y = self._placed("notes", w, h) or (l + gap, t + gap)
         self.notes_rect = (x, y, x + w, y + h)
         self.note_card.show(img, x - m, y - m)
+        self.mv["notes"]["geom"] = (x, y, w, h, m)
 
     # ----- fx: Claude's pointer, ripples, drags, action tag
     def _render_fx(self, now: float) -> None:
@@ -1168,12 +1490,14 @@ class Overlay:
         v = self.view
         if not (v.get("visible") and self.hud_enabled):
             self.card.hide()
+            self.mv["card"]["geom"] = None
             return
         if self.hud_pos in SUBTITLE_SPOTS:
             l, t, r, b = self.work
             img, m, w, h = subtitle_image(v, self.s, r - l)
             x, y = self._card_position(w, h)
             self.card.show(img, x - m, y - m)
+            self.mv["card"]["geom"] = (x, y, w, h, m)
             return
         s = self.s
         width = round(400 * s)
@@ -1208,9 +1532,13 @@ class Overlay:
             y += hgt
         x, y = self._card_position(width, height)
         self.card.show(img, x - m, y - m)
+        self.mv["card"]["geom"] = (x, y, width, height, m)
 
     def _card_position(self, w: int, h: int) -> tuple[int, int]:
-        """The preferred spot, unless that covers Claude's drawings or pointer."""
+        """Where you dragged it, else the preferred spot unless that covers Claude's drawings or pointer."""
+        placed = self._placed("card", w, h)
+        if placed:
+            return placed
         l, t, r, b = self.work
         gap = round(16 * self.s)
         sub = round(56 * self.s)  # subtitles sit a little above the bottom edge, like film subtitles

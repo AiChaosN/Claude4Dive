@@ -92,14 +92,21 @@ class Thinker:
             return [dict(j) for j in self.jobs.values() if j["state"] == "running"]
 
     def cancel_all(self) -> int:
-        n = 0
-        for job in self.running():
-            try:
-                self._req("POST", f"/jobs/{job['id']}/cancel", {})
-                n += 1
-            except ThinkerError:
-                pass
-        return n
+        return sum(self.cancel(job["id"]) for job in self.running())
+
+    def cancel(self, jid: int) -> bool:
+        """Stop a job (its whole Claude Code process). False if it was not running or the server refused."""
+        try:
+            self._req("POST", f"/jobs/{int(jid)}/cancel", {})
+            return True
+        except (ThinkerError, ValueError):
+            return False
+
+    def summary(self) -> str:
+        """Running jobs, for Claude: '#2 「task」 3:10; ...', or ''."""
+        now = time.monotonic()
+        return "; ".join(f"#{j['id']} 「{_short(j['task'], 60)}」 running for {_clock(now - j['t0'])}"
+                         for j in self.running())
 
     def _follow(self, jid: int) -> None:
         errors = 0

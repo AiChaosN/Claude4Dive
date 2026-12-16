@@ -12,6 +12,7 @@ import webbrowser
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Optional
 
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
@@ -41,11 +42,14 @@ def _load_state() -> dict:
         return {}
 
 
-def _save_state() -> None:
-    if agent is None:
-        return
+def _save_state(**extra) -> None:
+    """Remember what you picked (model, speed) and where you put things (panel, cards)."""
+    state = _load_state()
+    if agent is not None:
+        state.update(model=agent.model, mode=agent.mode)
+    state.update(extra)
     try:
-        STATE_FILE.write_text(json.dumps({"model": agent.model, "mode": agent.mode}), encoding="utf-8")
+        STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
     except Exception:
         pass
 
@@ -124,13 +128,14 @@ _PUNCT = re.compile(r"[。，,.!！?？、\s]")
 # While Claude waits for a yes/no: the whole sentence must be made of these words, after
 # dropping fillers, so "嗯，可以，就这样" counts as yes but "发一下朋友圈" does not.
 _YES_WORDS = ["确认", "确定", "可以", "好的", "好", "同意", "允许", "是的", "是", "对", "行", "没问题", "继续",
-              "就这样", "就这么办", "就这么发", "发吧", "发送", "发出去", "发了吧", "发", "ok", "okay", "yes"]
+              "就这样", "就这么办", "就这么发", "就这样发", "发吧", "发送", "发出去", "发了吧", "发", "没错", "对的", "对对",
+              "没毛病", "可以发", "允许发送", "ok", "okay", "yes"]
 _NO_WORDS = ["取消", "不要", "不行", "拒绝", "算了", "先不发", "不发", "别发", "先别", "等一下", "等等", "别", "不", "no"]
-_LEAD = re.compile(r"^(嗯|啊|呃|哦|噢|那就|那)+")
+_LEAD = re.compile(r"^(嗯|啊|呃|哦|噢|哎|唉|欸|诶|那就|那|然后)+")
 _TAIL = re.compile(r"(了|吧|啊|呀|哈|嘛)+$")
 
 
-_PARTICLES = ["了", "吧", "啊", "呀", "哈", "嘛"]
+_PARTICLES = ["了", "吧", "啊", "呀", "哈", "嘛", "嗯"]
 
 
 def _words(words: list[str]) -> re.Pattern:
@@ -151,13 +156,18 @@ TTS_ON = re.compile(r"^(打开|开启|恢复)(朗读|语音播报)$")
 HUD_OFF = re.compile(r"^(关闭|关掉|隐藏)(浮窗|悬浮窗)$")
 HUD_ON = re.compile(r"^(打开|开启|显示)(浮窗|悬浮窗)$")
 MIC_OFF = re.compile(r"^(关闭|关掉)(麦克风|语音)$|^别听了$")
-CLEAR_MARKS = re.compile(r"^(清除|清掉|擦掉|去掉|关掉|关闭|清空)(标注|标记|框|画的|画的东西|屏幕|画布)$")
+_CLR_V = r"(清除|清掉|擦掉|去掉|删掉|删除|拿掉|关掉|关闭|清空|擦了|清了)"
+_CLR_T = r"(标注|标记|框框|框|圈圈|圈|画的东西|画的|画|图形|画布|笔迹|涂鸦|屏幕上的东西|屏幕)"
+CLEAR_MARKS = re.compile(rf"^(清屏|{_CLR_V}(所有|全部)?(的)?{_CLR_T}"
+                         rf"|(你)?(把)?(这些|那些|这个|那个|刚才|屏幕上)?(的)?{_CLR_T}(都|全|全部)?(可以)?{_CLR_V})$")
 PEN_ON = re.compile(r"^(打开|开启|拿出|用)?画笔$|^我(要|来)画$")
 PEN_OFF = re.compile(r"^(关闭|关掉|收起|放下)画笔$")
 NOTES_CLEAR = re.compile(r"^(清空|清除|删掉|删除)(所有)?笔记$")
 NOTES_HIDE = re.compile(r"^(隐藏|关闭|关掉|收起)笔记(板|卡片)?$")
 NOTES_SHOW = re.compile(r"^(显示|打开|展开)笔记(板|卡片)?$")
-JOBS_CANCEL = re.compile(r"^(取消|停止|停掉|关掉)(所有)?后台(的)?(任务|Claude ?Code)?$", re.I)
+JOBS_CANCEL = re.compile(r"^(取消|停止|停掉|关掉|结束)(所有)?后台(的)?(任务|Claude ?Code)?$"
+                         r"|^(把)?(所有|全部)?后台(的)?(那[两几]?个|这[两几]?个|所有|全部)?(任务|Claude ?Code)?(都|全)?"
+                         r"(取消|停止|停掉|关掉|结束)(吧|了|掉)?$", re.I)
 _MODEL_ALIASES = {
     "haiku": "claude-haiku-5-5", "海酷": "claude-haiku-5-5", "嗨酷": "claude-haiku-5-5", "海库": "claude-haiku-5-5",
     "哈库": "claude-haiku-5-5", "嗨库": "claude-haiku-5-5", "哈酷": "claude-haiku-5-5",
@@ -240,7 +250,7 @@ def route_text(text: str, source: str = "voice") -> None:
         _save_state()
         hub.emit({"type": "notice", "text": f"已切换到 {MODELS[model]['label']}，下一步开始生效。"})
         return
-    if CLEAR_MARKS.match(bare):
+    if CLEAR_MARKS.match(_TAIL.sub("", _LEAD.sub("", bare))):
         if overlay is not None:
             overlay.clear_annotations(everything=True)
         hub.emit({"type": "notice", "text": "已清除标注和画笔。"})
@@ -311,13 +321,34 @@ def _panel_rect(panel_w: int = 420) -> tuple[int, int, int, int]:
     return x, ly + 8, panel_w, panel_h
 
 
+def _saved_panel_rect() -> Optional[tuple[int, int, int, int]]:
+    """Where you last left the panel (browser pixels), if that is still on a monitor."""
+    rect = _load_state().get("panel")
+    try:
+        x, y, w, h = (int(v) for v in rect)
+    except (TypeError, ValueError):
+        return None
+    if not (300 <= w <= 3000 and 300 <= h <= 3000):
+        return None
+    try:
+        scale = (ctypes.windll.user32.GetDpiForSystem() or 96) / 96
+    except Exception:
+        scale = 1.0
+    for m in list_monitors():
+        ml, mt, mw, mh = (v / scale for v in (m["left"], m["top"], m["width"], m["height"]))
+        # at least the title bar's middle must be on this monitor, so it can be grabbed
+        if ml <= x + w / 2 <= ml + mw and mt <= y + 10 <= mt + mh:
+            return x, y, w, h
+    return None
+
+
 def _open_panel(url: str) -> None:
     """Open the panel as a narrow app window."""
     browser = _find_browser()
     if not browser:
         webbrowser.open(url)
         return
-    x, y, panel_w, panel_h = _panel_rect()
+    x, y, panel_w, panel_h = _saved_panel_rect() or _panel_rect()
     profile = ROOT / ".panel-profile"  # own profile: remembers the mic permission, honours window size
     subprocess.Popen([
         browser,
@@ -383,7 +414,7 @@ async def lifespan(app: FastAPI):
     )
     if settings.overlay or settings.hud:
         overlay = Overlay(computer.left, computer.top, computer.width, computer.height,
-                          hud=settings.hud, hud_pos=settings.hud_pos)
+                          hud=settings.hud, hud_pos=settings.hud_pos, places=_load_state().get("places"))
         if not overlay.ok:
             overlay = None
     computer.overlay = overlay if settings.overlay else None
@@ -393,6 +424,12 @@ async def lifespan(app: FastAPI):
     agent.notes = notes
     if overlay is not None:
         overlay.on_pen = _on_pen
+
+        def card_moved(name: str, place) -> None:
+            places = dict(_load_state().get("places") or {})
+            places[name] = list(place) if place else None
+            _save_state(places=places)
+        overlay.on_moved = card_moved
         overlay.notes(notes.title, notes.items)
     if settings.thinker_url:
         thinker = Thinker(settings.thinker_url, settings.thinker_token, hub.emit,
@@ -534,6 +571,13 @@ async def ws_endpoint(ws: WebSocket):
                 set_tts(bool(msg.get("on")))
             elif kind == "hud_set":
                 set_hud(bool(msg.get("on")))
+            elif kind == "panel_rect":  # the panel window moved or was resized: open it there next time
+                try:
+                    rect = [int(v) for v in msg.get("rect")][:4]
+                except (TypeError, ValueError):
+                    continue
+                if len(rect) == 4 and rect != _load_state().get("panel"):
+                    _save_state(panel=rect)
     except WebSocketDisconnect:
         pass
     finally:

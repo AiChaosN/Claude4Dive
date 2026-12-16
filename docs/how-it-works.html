@@ -407,7 +407,7 @@ footer a{color:var(--grey)}
         <h2>画布、笔记板、画笔和字幕</h2>
         <p>屏幕上盖着几层透明窗口，都用 Pillow 画好图，再用 <code>UpdateLayeredWindow</code> 按像素透明度贴上去，所以文字有抗锯齿，卡片有柔和阴影。从下到上：</p>
         <div class="flow">
-          <div><b>标注</b><span>Claude 工作时的橙色边框，以及它用 <code>annotate</code> 画的框、点、箭头、黄色高亮、手绘线条和说明卡片。画圈、流程图这类图形由这几种拼出来。说明卡片会自动摆在所指区域的右、左、下、上，选第一个不挡东西的位置，并用一条引线连过去；可选“聚光灯”把其余区域压暗。带 <code>keep</code> 的会一直留着，直到你说“清除标注”。</span></div>
+          <div><b>标注</b><span>Claude 工作时的橙色边框，以及它用 <code>annotate</code> 画的东西，工具参照 Snipaste：矩形、椭圆、多边形、直线、箭头、画笔、荧光笔、文字、标记点和便签。每样都能指定颜色（常用颜色名、中文颜色名或 <code>#RRGGBB</code>）、线宽、透明度和虚线；矩形、椭圆、多边形和闭合的画笔可以填充，填充有自己的颜色和透明度。文字直接写在屏幕上，可调颜色和字号，只带一层淡阴影，不再装在卡片里。便签是一张随文字变宽的小卡片，会自动摆在所指区域旁边不挡东西的位置，用一条引线连过去；可选“聚光灯”把其余区域压暗。带 <code>keep</code> 的会一直留着；<code>append</code> 在已有的图上接着画，不带就整幅替换；<code>clear</code> 先全部擦掉。保留的图会随每条新指令以文字形式告诉 Claude，因为它的截图里看不到。</span></div>
           <div><b>你的画笔</b><span>按 Ctrl+Alt+D（或说“打开画笔”）时，一张几乎全透明（alpha = 1）的窗口盖住整个屏幕，并去掉“点击穿透”，于是鼠标落在它上面，按住左键就是画线，右键擦掉，光标变成十字。红色笔迹画在单独一层，同时画进 Claude 下一张截图里，并告诉它“红线是用户圈出来的”。Claude 开始操作前画笔自动收起，免得它的点击被这层拦住；它一动屏幕，笔迹就清掉。</span></div>
           <div><b>笔记板</b><span>左上角的常驻卡片，Claude 用 <code>notes</code> 工具增、改、删、清空。存在 <code>.claude4dive-notes.json</code>（另有一份 <code>notes.md</code>），重启后还在；每条新指令都会附上当前的笔记，所以“把第二条删掉”能对上。后台任务的进度也显示在这张卡片底部。</span></div>
           <div><b>Claude 的指针</b><span>Claude 的橙色箭头，带着“Claude · 点击”这样的标签。每次动作前用 0.14 秒滑到目标，再在点击处放一圈波纹。这一层窗口只有指针那么大，60 帧动画每帧约 2 ms。</span></div>
@@ -418,13 +418,14 @@ footer a{color:var(--grey)}
           <li><b>不进截图</b>：每层都设了 <code>SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)</code>，只显示在屏幕上，Claude 的截图里没有它们。系统不支持时退回另一种做法：每次截图前先隐藏、截完再显示。</li>
           <li><b>标注什么时候消失</b>：普通标注在你说出新指令、Claude 接着点击或打字、说“清除标注”，或者两分钟后消失；带 <code>keep</code> 的只在你说“清除标注”或 Claude 换一幅保留的图时消失。</li>
           <li><b>浮窗内容</b>：<code>HudController</code> 把事件流翻译成浮窗内容。做完显示“完成 · 4 步 · 6.2 秒”，回答停留 8 到 40 秒（按字数），然后收起成一行状态。</li>
+          <li><b>拖动卡片</b>：Claude 空闲时，字幕和笔记板这两张卡片会接住鼠标，可以拖到别处，位置存进 <code>.claude4dive-state.json</code>，下次启动还在那里；右键一下回到默认位置。Claude 一开始操作，它们就恢复点击穿透。控制面板窗口的位置和大小也会记住。</li>
         </ul>
       </div>
       <div class="en">
         <h2>Canvas, notes card, your pen and subtitles</h2>
         <p>Several transparent windows cover the screen. Each is drawn with Pillow and blitted with per-pixel alpha through <code>UpdateLayeredWindow</code>, so text is anti-aliased and cards have soft shadows. From the bottom up:</p>
         <div class="flow">
-          <div><b>Marks</b><span>The orange frame shown while Claude works, plus the boxes, dots, arrows, yellow highlights, freehand lines and note cards Claude draws with <code>annotate</code>; circles and flowcharts are built from these. A note is placed right, left, below or above its target, whichever is first to cover nothing, with a leader line; an optional spotlight dims everything else. Drawings made with <code>keep</code> stay until you say “清除标注” (clear).</span></div>
+          <div><b>Marks</b><span>The orange frame shown while Claude works, plus what Claude draws with <code>annotate</code>, a toolset modelled on Snipaste: rectangle, ellipse, polygon, line, arrow, pen, highlighter, text, marker dot and note. Each takes a colour (a common name, a Chinese colour word or <code>#RRGGBB</code>), a line width, an opacity and dashes; rectangles, ellipses, polygons and closed pen strokes can be filled, with their own fill colour and opacity. Text is written straight on the screen in any colour and size, with only a faint shadow and no card behind it. A note is a small card that grows with its text, placed beside its target where it covers nothing, with a leader line; an optional spotlight dims everything else. Drawings made with <code>keep</code> stay; <code>append</code> adds to what is there, otherwise the drawing is replaced; <code>clear</code> wipes it first. A kept drawing is described to Claude in words with each new instruction, since its screenshots never show it.</span></div>
           <div><b>Your pen</b><span>Ctrl+Alt+D (or saying “打开画笔”) puts a nearly invisible window (alpha 1) over the whole screen and turns off its click-through, so the mouse lands on it: hold the left button to draw, right click to wipe, with a crosshair cursor. Your red strokes sit on their own layer and are also drawn into Claude's next screenshot, with a note that the red lines are what you circled. The pen is put away before Claude acts, so its clicks are not caught, and the strokes go once Claude changes the screen.</span></div>
           <div><b>Notes card</b><span>A card pinned at the top-left that Claude edits with the <code>notes</code> tool: add, change, remove, clear. It is saved in <code>.claude4dive-notes.json</code> (and <code>notes.md</code>), so it survives restarts, and the current notes go with each new instruction, so “remove the second one” finds the right line. Background jobs show their progress at the bottom of this card.</span></div>
           <div><b>Claude's pointer</b><span>Claude's orange arrow with a label such as "Claude · click". Before each action it glides to the target in 0.14 s and leaves a ripple where it clicks. This window is only as big as the pointer, about 2 ms per frame at 60 fps.</span></div>
@@ -435,6 +436,7 @@ footer a{color:var(--grey)}
           <li><b>Not captured</b>: every layer sets <code>SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)</code>, so it shows on the monitor but not in Claude's screenshots. Where that is unsupported, the layers are hidden for each capture instead.</li>
           <li><b>When marks disappear</b>: ordinary marks go on your next instruction, when Claude clicks or types again, when you say “清除标注” (clear the marks), or after two minutes; marks made with <code>keep</code> go only when you clear them or Claude replaces them with another kept drawing.</li>
           <li><b>Card content</b>: <code>HudController</code> turns the event stream into card content. When done it shows "done · 4 steps · 6.2 s"; an answer stays 8 to 40 seconds depending on length, then folds into a one-line status.</li>
+          <li><b>Moving the cards</b>: while Claude is idle, the subtitle card and the notes card take the mouse, so you can drag them elsewhere; the place is saved in <code>.claude4dive-state.json</code> and used at the next start, and a right click puts a card back. As soon as Claude acts, they let clicks through again. The control panel window also remembers its position and size.</li>
         </ul>
       </div>
     </div>
@@ -495,7 +497,7 @@ footer a{color:var(--grey)}
         </div>
         <ul class="tight">
           <li><b>接着问</b>：每个任务记着 Claude Code 的会话编号，同一个话题再问时用 <code>--resume</code> 接着上一次做。</li>
-          <li><b>权限和上限</b>：默认 <code>--permission-mode auto</code>，可以改文件、跑命令、上网，有风险的操作由 Claude Code 的分类器拦下；每个任务最多 30 分钟、$5，同时最多 2 个，其余排队。说“取消后台任务”会结束整个进程组。</li>
+          <li><b>权限和上限</b>：默认 <code>--permission-mode auto</code>，可以跑命令、上网，有风险的操作由 Claude Code 的分类器拦下；它在自己的工作目录里写文件，除非你明确要求，不改你自己的项目和文件。每个任务最多 30 分钟、$5，同时最多 2 个，其余排队。正在跑的任务会随每条指令告诉 Claude，所以说“后台那个别做了”它能停掉对应那个；说“取消后台任务”会全部结束，都会结束整个进程组。</li>
           <li><b>和说说一样的部署方式</b>：一台常开的电脑跑服务，别的电脑通过 Tailscale 调用。用的是那台电脑上 Claude Code 的登录额度，不是 Claude4Dive 的 API key。</li>
         </ul>
       </div>
@@ -509,7 +511,7 @@ footer a{color:var(--grey)}
         </div>
         <ul class="tight">
           <li><b>Follow-ups</b>: each job keeps its Claude Code session id, so a follow-up on the same topic continues it with <code>--resume</code>.</li>
-          <li><b>Permissions and limits</b>: by default <code>--permission-mode auto</code>: it may edit files, run commands and use the web, and Claude Code's classifier blocks risky actions. Each job gets at most 30 minutes and $5, two run at a time and the rest wait. “取消后台任务” (cancel background jobs) ends the whole process group.</li>
+          <li><b>Permissions and limits</b>: by default <code>--permission-mode auto</code>: it may run commands and use the web, and Claude Code's classifier blocks risky actions; it writes files in its own work folder and leaves your own projects and files alone unless you explicitly ask. Each job gets at most 30 minutes and $5, two run at a time and the rest wait. Running jobs are listed to Claude with each instruction, so “drop that background job” stops the right one, and “取消后台任务” (cancel background jobs) stops them all; either way the whole process group ends.</li>
           <li><b>Deployed like shuoshuo</b>: one always-on computer runs the server and others call it over Tailscale. It uses that computer's Claude Code sign-in, not Claude4Dive's API key.</li>
         </ul>
       </div>

@@ -82,8 +82,14 @@ function describe(name, p) {
     case "key": return `按键 ${p.text}${p.repeat > 1 ? " ×" + p.repeat : ""}`;
     case "hold_key": return `按住 ${p.text} ${p.duration}s`;
     case "wait": return `等待 ${p.duration}s`;
-    case "annotate": return p.clear && !(p.items || []).length ? "清除标注"
-      : `在屏幕上标注 ${(p.items || []).length} 处${p.keep ? "（保留）" : ""}`;
+    case "annotate": {
+      const items = p.items || [];
+      if (p.clear && !items.length) return "清除标注";
+      const names = { box: "矩形", circle: "椭圆", polygon: "多边形", line: "直线", arrow: "箭头", pen: "画笔",
+        highlight: "荧光笔", text: "文字", point: "标记", note: "便签" };
+      const kinds = [...new Set(items.map((i) => names[i.kind] || i.kind))].join("、");
+      return `${p.clear ? "清除后" : ""}${p.append ? "添加" : "画"} ${items.length} 处：${kinds}${p.keep ? "（保留）" : ""}`;
+    }
     case "notes": return { add: `记笔记：${short(p.text || (p.items || []).join("；"))}`, update: `改第 ${p.number} 条笔记`,
       remove: `删第 ${p.number} 条笔记`, clear: "清空笔记", title: `笔记标题：${short(p.text)}` }[p.action] || "笔记";
     case "ask_claude_code": return `交给后台 Claude Code：${short(p.task)}`;
@@ -600,3 +606,13 @@ micBtn.onclick = toggleMic;
 
 resizeCanvas();
 connect();
+
+// Remember where the panel window is, so the app opens it there next time.
+let panelRect = "";
+setInterval(() => {
+  const r = [window.screenX, window.screenY, window.outerWidth, window.outerHeight];
+  if (r.join() !== panelRect && r[2] > 0 && r[3] > 0 && ws && ws.readyState === 1) {
+    panelRect = r.join();
+    send({ type: "panel_rect", rect: r });
+  }
+}, 2000);

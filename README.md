@@ -13,7 +13,7 @@ English | [简体中文](README.zh-CN.md)
 On 2026/12/15 OpenAI released Skydive, which lets ChatGPT operate your computer in real time while you talk to it. I wanted Claude to have something similar, so I built Claude4Dive. It uses the computer use capability of the Claude API, with a few improvements on top:
 
 - **Claude has its own pointer**: it clicks and scrolls with an orange pointer and leaves your mouse alone, so you can keep using the computer while it works.
-- **On-screen canvas**: a transparent layer where Claude can draw boxes, markers, arrows, highlights, freehand lines and notes. You see them; Claude's screenshots don't. Ask for a drawing to stay and it stays until you say "清除标注" (clear).
+- **On-screen canvas**: a transparent layer with a Snipaste-like toolset: rectangle, ellipse, polygon, line, arrow, pen, highlighter, text and notes, each with its own colour, width, opacity and dashes, and fills for shapes. Text is written straight on the screen. You see it; Claude's screenshots don't. Ask for a drawing to stay and it stays, and can be added to, until you say "清除标注" (clear).
 - **Notes card**: a card pinned at the top-left of the screen. Say "记一下…" (note this), "把第二条删掉" (remove the second) or "清空笔记" (clear); notes survive restarts.
 - **Your pen**: press `Ctrl` + `Alt` + `D`, circle what you want to ask about, then just ask "这个是什么" (what is this?). Your red strokes are drawn into the screenshot Claude sees.
 - **Background Claude Code**: work that needs long thinking, web research or code to compute something goes to Claude Code on another computer, in the background, while Claude keeps operating the screen. When it is done, Claude tells you the conclusion and puts the key points on the notes card.
@@ -21,7 +21,7 @@ On 2026/12/15 OpenAI released Skydive, which lets ChatGPT operate your computer 
 - **Local speech recognition**: always listening, even with the panel minimized; you can talk to Claude while it is working.
 - **Model switching**: Opus 5.5 / Sonnet 5.5 / Haiku 5.5. Say "换成 Haiku" (switch to Haiku) for simple tasks that should be fast and cheap.
 - **Does more, says less**: commands are carried out silently, with no "done" at the end; for predictable ones Claude ends in the same turn as its last action, skipping a round trip. Questions get a proper answer.
-- **Subtitles**: what you said, Claude's progress and its answer appear at the bottom centre of the screen in a framed box, like film subtitles.
+- **Subtitles**: what you said, Claude's progress and its answer appear at the bottom centre of the screen in a framed box, like film subtitles. While Claude is idle you can drag the subtitle box and the notes card elsewhere; they stay there next time, and a right click puts them back.
 - **Sensible confirmations**: a clear request is carried out directly. It asks first when money is involved, when something is deleted permanently, for account and security settings, or when Claude wrote the content itself (for example a reply on your behalf).
 - **Stays fast in long sessions**: the history keeps text only. Each screenshot leaves a numbered marker, and only the newest one is sent, at the end, so everything before it comes from the prompt cache and the context stays around 10k tokens. Claude can call up an earlier screenshot by its number when you refer to "what was there before".
 - **Remembers what it did**: after a restart or a new conversation, "cancel the meeting you booked earlier" still finds the right one.
@@ -70,7 +70,7 @@ The path of one sentence: the microphone is always on, and speech is cut into se
 | Send messages | If you dictate the words ("你就说……", "tell him …"), Claude types and sends them. If Claude writes the reply ("回复一下，说说看法"), it drafts it in the input box, reads it to you, and sends after you confirm |
 | Confirm | Click the button, or say "确认 / 发吧 / 嗯，可以，就这样"; say "取消 / 算了吧 / 先别" to decline |
 | Read-aloud, on-screen card | Buttons in the panel, or say "关闭朗读 / 打开朗读", "关闭浮窗 / 打开浮窗" |
-| Drawing | "画个箭头指向…" (draw an arrow to…), "把这段高亮" (highlight this), "圈出来，一直留着" (circle it and keep it); "清除标注" clears everything, your strokes included |
+| Drawing | "画个箭头指向…" (draw an arrow to…), "把这段高亮" (highlight this), "圈出来，一直留着" (circle it and keep it), "画一个绿色方块" (draw a green square), "在下面写上…，红色，大一点" (write … below it, in red, bigger); "清除标注" or "把画的都擦掉" clears everything, your strokes included |
 | Your pen | `Ctrl` + `Alt` + `D`, or say "打开画笔"; hold the left button to draw, right click to wipe, `Esc` to put it away. Then just ask; the pen is put away before Claude acts |
 | Notes card | "记一下…", "加一条…", "把第二条改成…", "清空笔记"; "隐藏笔记 / 显示笔记" to hide or show it |
 | Background Claude Code | "让 Claude Code 在后台查一下…" (have Claude Code look into … in the background); progress shows under the notes card, the full report in the panel and in `results/`; "取消后台任务" cancels |
