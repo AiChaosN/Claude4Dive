@@ -155,6 +155,19 @@ def _monitor_info(x: int, y: int) -> tuple[tuple[int, int, int, int], float]:
     return work, max(1.0, scale)
 
 
+def _monitor_work_at(x: int, y: int) -> Optional[tuple[int, int, int, int]]:
+    """Work area of the monitor at (x, y), or None when no monitor is there (say it was unplugged)."""
+    hmon = _u32.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 0)  # MONITOR_DEFAULTTONULL
+    if not hmon:
+        return None
+    info = _MONITORINFO()
+    info.cbSize = ctypes.sizeof(_MONITORINFO)
+    if not _u32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+        return None
+    r = info.rcWork
+    return (r.left, r.top, r.right, r.bottom)
+
+
 _HANDLERS: dict = {}  # hwnd -> handler(hwnd, msg, lparam): the pen catcher and the two movable cards
 
 
@@ -526,11 +539,18 @@ def _stroke(md: ImageDraw.ImageDraw, pts: list, width: float, dash: bool = False
 
 
 def _valid_place(place):
-    """A remembered subtitle position, or None if it does not look like one."""
+    """A remembered card position, or None if it does not look like one: (fx, fy, edge, monitor), where fx
+    and fy are fractions of that monitor's work area and monitor is its work area when the card was dropped
+    (None in places saved before cards could move to another monitor: the monitor Claude works on)."""
     try:
-        fx, fy, edge = place
-        if 0 <= float(fx) <= 1 and 0 <= float(fy) <= 1 and edge in ("top", "bottom"):
-            return float(fx), float(fy), edge
+        fx, fy, edge, *rest = place
+        mon = None
+        if rest and rest[0] is not None:
+            mon = tuple(int(v) for v in rest[0])
+            if len(mon) != 4 or mon[2] <= mon[0] or mon[3] <= mon[1]:
+                return None
+        if len(rest) <= 1 and 0 <= float(fx) <= 1 and 0 <= float(fy) <= 1 and edge in ("top", "bottom"):
+            return float(fx), float(fy), edge, mon
     except (TypeError, ValueError):
         pass
     return None
@@ -1241,7 +1261,8 @@ class Overlay:
 
     # ----- moving the cards: drag the subtitle or notes card while Claude is not acting; right click resets
     def _clamp_card(self, x: int, y: int, w: int, h: int) -> tuple[int, int]:
-        l, t, r, b = self.work
+        """Keep a card inside the monitor its centre is on, any monitor, so it can live on another screen."""
+        l, t, r, b = _monitor_work_at(x + w // 2, y + h // 2) or _monitor_info(x + w // 2, y + h // 2)[0]
         return max(l, min(x, r - w)), max(t, min(y, b - h))
 
     def _placed(self, name: str, w: int, h: int) -> Optional[tuple[int, int]]:
@@ -1252,8 +1273,10 @@ class Overlay:
         place = self.places.get(name)
         if not place:
             return None
+        fx, fy, edge, mon = place
         l, t, r, b = self.work
-        fx, fy, edge = place
+        if mon is not None:  # dropped on some monitor: use that monitor as it is now, if it is still there
+            l, t, r, b = _monitor_work_at((mon[0] + mon[2]) // 2, (mon[1] + mon[3]) // 2) or self.work
         if name == "card":  # keeps its centre and the edge nearer the screen's edge, as its height changes
             x, y = l + fx * (r - l) - w / 2, t + fy * (b - t) - (h if edge == "bottom" else 0)
         else:
@@ -1300,7 +1323,8 @@ class Overlay:
                 _u32.ReleaseCapture()
             if mv["geom"]:
                 x, y, w, h, _ = mv["geom"]
-                l, t, r, b = self.work
+                mon = _monitor_work_at(x + w // 2, y + h // 2) or self.work
+                l, t, r, b = mon
                 W, H = (r - l) or 1, (b - t) or 1
                 if name == "card":
                     edge = "bottom" if y + h / 2 > (t + b) / 2 else "top"
@@ -1308,7 +1332,7 @@ class Overlay:
                     place = (place[0], place[1] / H, edge)
                 else:
                     place = ((x - l) / W, (y - t) / H, "top")
-                self.places[name] = (round(place[0], 4), round(place[1], 4), place[2])
+                self.places[name] = (round(place[0], 4), round(place[1], 4), place[2], tuple(mon))
                 if self.on_moved:
                     self.on_moved(name, self.places[name])
             return 0

@@ -418,7 +418,7 @@ footer a{color:var(--grey)}
           <li><b>不进截图</b>：每层都设了 <code>SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)</code>，只显示在屏幕上，Claude 的截图里没有它们。系统不支持时退回另一种做法：每次截图前先隐藏、截完再显示。</li>
           <li><b>标注什么时候消失</b>：普通标注在你说出新指令、Claude 接着点击或打字、说“清除标注”，或者两分钟后消失；带 <code>keep</code> 的只在你说“清除标注”或 Claude 换一幅保留的图时消失。</li>
           <li><b>浮窗内容</b>：<code>HudController</code> 把事件流翻译成浮窗内容。做完显示“完成 · 4 步 · 6.2 秒”，回答停留 8 到 40 秒（按字数），然后收起成一行状态。</li>
-          <li><b>拖动卡片</b>：Claude 空闲时，字幕和笔记板这两张卡片会接住鼠标，可以拖到别处，位置存进 <code>.claude4dive-state.json</code>，下次启动还在那里；右键一下回到默认位置。Claude 一开始操作，它们就恢复点击穿透。控制面板窗口的位置和大小也会记住。</li>
+          <li><b>拖动卡片</b>：Claude 空闲时，字幕和笔记板这两张卡片会接住鼠标，可以拖到别处，也能拖到另一块显示器上（Claude 只看主屏，所以放在副屏上最不碍事），位置连同所在的显示器一起存进 <code>.claude4dive-state.json</code>，下次启动还在那里；右键一下回到默认位置。Claude 一开始操作，它们就恢复点击穿透。控制面板窗口的位置和大小也会记住。</li>
         </ul>
       </div>
       <div class="en">
@@ -436,7 +436,7 @@ footer a{color:var(--grey)}
           <li><b>Not captured</b>: every layer sets <code>SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)</code>, so it shows on the monitor but not in Claude's screenshots. Where that is unsupported, the layers are hidden for each capture instead.</li>
           <li><b>When marks disappear</b>: ordinary marks go on your next instruction, when Claude clicks or types again, when you say “清除标注” (clear the marks), or after two minutes; marks made with <code>keep</code> go only when you clear them or Claude replaces them with another kept drawing.</li>
           <li><b>Card content</b>: <code>HudController</code> turns the event stream into card content. When done it shows "done · 4 steps · 6.2 s"; an answer stays 8 to 40 seconds depending on length, then folds into a one-line status.</li>
-          <li><b>Moving the cards</b>: while Claude is idle, the subtitle card and the notes card take the mouse, so you can drag them elsewhere; the place is saved in <code>.claude4dive-state.json</code> and used at the next start, and a right click puts a card back. As soon as Claude acts, they let clicks through again. The control panel window also remembers its position and size.</li>
+          <li><b>Moving the cards</b>: while Claude is idle, the subtitle card and the notes card take the mouse, so you can drag them elsewhere, even onto another monitor (Claude only sees its own screen, so a second monitor keeps them out of its way); the place and its monitor are saved in <code>.claude4dive-state.json</code> and used at the next start, and a right click puts a card back. As soon as Claude acts, they let clicks through again. The control panel window also remembers its position and size.</li>
         </ul>
       </div>
     </div>
