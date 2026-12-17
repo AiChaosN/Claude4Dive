@@ -36,6 +36,8 @@ The path of one sentence: the microphone is always on, and speech is cut into se
 
 **[Read the full explainer online →](https://aichaosn.github.io/Claude4Dive/how-it-works.html?lang=en)** (or click the diagram). You can step through the diagram; it is in English and Chinese, and its source is [docs/how-it-works.html](docs/how-it-works.html).
 
+Everything that talks to the operating system (mouse and keyboard input, the transparent canvas, screen capture, opening the panel) lives in [`claude4dive/platforms/`](claude4dive/platforms/), with one implementation per system, picked at start-up. The rest (voice, the agent loop, the panel, background Claude Code) is shared. Windows is implemented today; macOS is planned.
+
 ## What you need
 
 - **Windows 10 / 11** and Python 3.10 or newer.

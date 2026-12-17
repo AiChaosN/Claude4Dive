@@ -365,7 +365,7 @@ footer a{color:var(--grey)}
 
 <section class="band" id="exec">
   <div class="wrap sec">
-    <aside><span class="big">I/O</span><span class="zh">把 Claude 的动作变成真实的鼠标和键盘输入。代码在 <code>computer.py</code> 和 <code>hotkeys.py</code>。</span><span class="en">Turning Claude's actions into real mouse and keyboard input. Code: <code>computer.py</code> and <code>hotkeys.py</code>.</span></aside>
+    <aside><span class="big">I/O</span><span class="zh">把 Claude 的动作变成真实的鼠标和键盘输入。代码在 <code>computer.py</code>、<code>hotkeys.py</code>，以及平台层的 <code>platforms/windows/input.py</code>。</span><span class="en">Turning Claude's actions into real mouse and keyboard input. Code: <code>computer.py</code>, <code>hotkeys.py</code> and the platform layer's <code>platforms/windows/input.py</code>.</span></aside>
     <div>
       <div class="zh">
         <h2>在 Windows 上执行动作</h2>
@@ -401,7 +401,7 @@ footer a{color:var(--grey)}
 
 <section class="band" id="hud">
   <div class="wrap sec">
-    <aside><span class="big">Canvas</span><span class="zh">你看得见，Claude 看不见；你画的它看得见。代码在 <code>overlay.py</code>、<code>notes.py</code> 和 <code>hud.py</code>。</span><span class="en">You see it; Claude's screenshots don't, except what you draw. Code: <code>overlay.py</code>, <code>notes.py</code> and <code>hud.py</code>.</span></aside>
+    <aside><span class="big">Canvas</span><span class="zh">你看得见，Claude 看不见；你画的它看得见。代码在 <code>overlay.py</code>、<code>notes.py</code>、<code>hud.py</code>，以及平台层的 <code>platforms/windows/layers.py</code>。</span><span class="en">You see it; Claude's screenshots don't, except what you draw. Code: <code>overlay.py</code>, <code>notes.py</code>, <code>hud.py</code> and the platform layer's <code>platforms/windows/layers.py</code>.</span></aside>
     <div>
       <div class="zh">
         <h2>画布、笔记板、画笔和字幕</h2>
@@ -631,12 +631,13 @@ footer a{color:var(--grey)}
     ["claude4dive/config.py", { zh: "从 .env 读设置；三个模型各自支持什么（fast mode、fallbacks、怎么关思考）和价格；自动查找说说的配置", en: "Settings from .env; what each model supports (fast mode, fallbacks, how to turn thinking off) and its price; finds the shuoshuo config" }],
     ["claude4dive/server.py", { zh: "本地 Web 服务、WebSocket、事件 Hub、语音指令路由、端口检查、打开面板窗口", en: "Local web server, WebSocket, event hub, voice command router, port check, opens the panel window" }],
     ["claude4dive/agent.py", { zh: "Claude 循环：系统提示、确认策略、按模型组请求参数、流式接收、执行动作、annotate、确认、停止、任务日志、用量统计", en: "The Claude loop: system prompt, confirmation policy, per-model request parameters, streaming, actions, annotate, confirmations, stopping, task log, usage" }],
-    ["claude4dive/computer.py", { zh: "17 种动作在 Windows 上的实现：截图、坐标换算、借用光标的原子点击、Unicode 打字、按键映射", en: "The 17 actions on Windows: screenshots, coordinate mapping, atomic clicks with a borrowed cursor, Unicode typing, key mapping" }],
+    ["claude4dive/computer.py", { zh: "17 种动作（各系统共用）：截图缩放、坐标换算、借用光标的原子点击、你接管时暂停、按键名解析", en: "The 17 actions, shared by every system: screenshot scaling, coordinate mapping, atomic clicks with a borrowed cursor, pausing when you take over, key names" }],
+    ["claude4dive/platforms/", { zh: "平台层：跟操作系统打交道的部分，每个系统一份，启动时按系统自动选。windows/ 下有四个文件：input（SendInput 键鼠和 Unicode 打字）、screen（DPI、显示器、mss 截屏）、layers（Win32 分层窗口、不进截图、鼠标事件）、system（面板用的浏览器、查找说说进程、提示词里的系统用语）", en: "The platform layer: everything that talks to the OS, one implementation per system, picked at start-up. windows/ has four files: input (SendInput mouse, keys and Unicode typing), screen (DPI, monitors, mss capture), layers (Win32 layered windows kept out of capture, mouse events), system (the panel's browser, finding the shuoshuo process, OS words in the prompt)" }],
     ["claude4dive/voice.py", { zh: "收音、重采样、切句、等你说完再发、调说说识别（Whisper 备用）、朗读时静音", en: "Capture, resampling, sentence cutting, waiting for you to finish, shuoshuo recognition (Whisper as backup), muting while speaking" }],
     ["claude4dive/notes.py", { zh: "笔记板：增、改、删、清空，存进 .claude4dive-notes.json 和 notes.md", en: "The notes card: add, change, remove, clear; saved to .claude4dive-notes.json and notes.md" }],
     ["claude4dive/thinker.py", { zh: "后台 Claude Code 的客户端：交任务、取进度、存报告、把结果交回 Claude", en: "Client for background Claude Code: starts jobs, follows progress, saves reports and hands results back to Claude" }],
     ["thinker/server.py", { zh: "跑在装了 Claude Code 的电脑上的小服务：带 token 的 HTTP 接口，运行 claude -p，记任务，支持接着问和取消", en: "Small server on the computer with Claude Code: token-protected HTTP API that runs claude -p, keeps jobs, and supports follow-ups and cancelling" }],
-    ["claude4dive/overlay.py", { zh: "透明画布：标注、你的画笔、笔记板、Claude 的指针、字幕；Win32 分层窗口 + Pillow 绘制", en: "Transparent layers: marks, your pen, the notes card, Claude's pointer and subtitles; Win32 layered windows drawn with Pillow" }],
+    ["claude4dive/overlay.py", { zh: "透明画布（各系统共用）：标注、你的画笔、笔记板、Claude 的指针、字幕，全部用 Pillow 画好，交给平台层的透明窗口显示", en: "Transparent canvas, shared by every system: marks, your pen, the notes card, Claude's pointer and subtitles, drawn with Pillow and shown in the platform layer's transparent windows" }],
     ["claude4dive/hud.py", { zh: "把事件翻译成浮窗内容（第几步、在做什么、完成用时），到时间自动收起", en: "Turns events into card content (step, current action, time taken) and folds it away after a while" }],
     ["claude4dive/transcript.py", { zh: "本地对话日志 logs/年-月-日.jsonl：你说的话、Claude 每一轮的用时和动作、最终回答，不存截图，14 天后删除", en: "Local conversation log, logs/YYYY-MM-DD.jsonl: what you said, each round trip's timing and actions, the final answer. No screenshots; deleted after 14 days" }],
     ["claude4dive/hotkeys.py", { zh: "全局热键：双击 Esc 停止，Ctrl+Alt+Space 开关麦克风，Ctrl+Alt+D 画笔", en: "Global hotkeys: double Esc to stop, Ctrl+Alt+D for your pen, Ctrl+Alt+Space to toggle the microphone" }],

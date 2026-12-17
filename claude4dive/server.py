@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import ctypes
 import json
 import os
 import re
@@ -19,7 +18,8 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .computer import WindowsComputer, list_monitors  # imported first: sets DPI awareness
+from .platforms import screen as _screen, system as _system  # imported first: sets DPI awareness
+from .computer import Computer, list_monitors
 from .agent import Agent
 from .config import MODELS, MODES, ROOT, Settings, find_shuoshuo
 from .hotkeys import Hotkeys
@@ -110,7 +110,7 @@ class Hub:
 
 
 hub = Hub()
-computer: WindowsComputer | None = None
+computer: Computer | None = None
 agent: Agent | None = None
 voice = None  # VoiceListener when local speech recognition is available
 overlay: Overlay | None = None
@@ -283,14 +283,7 @@ def route_text(text: str, source: str = "voice") -> None:
 
 
 # ------------------------------------------------------------------ panel window
-def _find_browser() -> str | None:
-    candidates = [
-        os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
-        os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
-        os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
-        os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
-    ]
-    return next((c for c in candidates if os.path.exists(c)), None)
+_find_browser = _system.find_browser  # a Chromium browser for the panel's app window, or None
 
 
 def _panel_rect(panel_w: int = 420) -> tuple[int, int, int, int]:
@@ -300,11 +293,7 @@ def _panel_rect(panel_w: int = 420) -> tuple[int, int, int, int]:
     one Claude works on, so it never covers what Claude sees. With one monitor
     it docks at the right edge.
     """
-    try:
-        dpi = ctypes.windll.user32.GetDpiForSystem() or 96
-    except Exception:
-        dpi = 96
-    scale = dpi / 96
+    scale = _screen.system_scale()
     assert computer is not None
     work = (computer.left, computer.top, computer.width, computer.height)
     others = [m for m in list_monitors() if (m["left"], m["top"], m["width"], m["height"]) != work]
@@ -330,10 +319,7 @@ def _saved_panel_rect() -> Optional[tuple[int, int, int, int]]:
         return None
     if not (300 <= w <= 3000 and 300 <= h <= 3000):
         return None
-    try:
-        scale = (ctypes.windll.user32.GetDpiForSystem() or 96) / 96
-    except Exception:
-        scale = 1.0
+    scale = _screen.system_scale()
     for m in list_monitors():
         ml, mt, mw, mh = (v / scale for v in (m["left"], m["top"], m["width"], m["height"]))
         # at least the title bar's middle must be on this monitor, so it can be grabbed
@@ -405,7 +391,7 @@ async def lifespan(app: FastAPI):
     hub.queue = asyncio.Queue()
     pump = asyncio.create_task(hub.pump())
 
-    computer = WindowsComputer(
+    computer = Computer(
         long_edge=settings.long_edge,
         image_format=settings.image_format,
         on_screenshot=_on_screenshot,
@@ -626,7 +612,7 @@ def main() -> None:
             raise SystemExit(f"端口 {port} 到 {port + 39} 都被占用了：在 .env 里设 CLAUDE4DIVE_PORT=别的端口")
         print(f"  端口 {port} 被别的程序占用了，这次改用 {free}。")
         settings.port = free
-    uvicorn.run(app, host="127.0.0.1", port=settings.port, log_level="warning")
+    _system.run_main(lambda: uvicorn.run(app, host="127.0.0.1", port=settings.port, log_level="warning"))
 
 
 if __name__ == "__main__":

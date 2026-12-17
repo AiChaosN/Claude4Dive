@@ -108,36 +108,11 @@ class Settings:
 
 def _running_shuoshuo_dirs() -> list[Path]:
     """Folders of running shuoshuo.exe processes (the packaged 说说 client keeps config.ini there)."""
-    if os.name != "nt":
+    try:
+        from .platforms import system
+    except ImportError:
         return []
-    import ctypes
-    from ctypes import wintypes
-
-    psapi, k32 = ctypes.WinDLL("psapi"), ctypes.WinDLL("kernel32")
-    k32.OpenProcess.restype = wintypes.HANDLE
-    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
-                                               ctypes.POINTER(wintypes.DWORD)]
-    k32.CloseHandle.argtypes = [wintypes.HANDLE]
-    pids = (wintypes.DWORD * 4096)()
-    got = wintypes.DWORD()
-    if not psapi.EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(got)):
-        return []
-    found = []
-    for pid in pids[: got.value // ctypes.sizeof(wintypes.DWORD)]:
-        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not h:
-            continue
-        try:
-            buf = ctypes.create_unicode_buffer(1024)
-            size = wintypes.DWORD(1024)
-            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
-                exe = Path(buf.value)
-                if exe.name.lower() == "shuoshuo.exe":
-                    found.append(exe.parent)
-        finally:
-            k32.CloseHandle(h)
-    return found
+    return system.running_program_dirs("shuoshuo.exe")
 
 
 def find_shuoshuo(settings: "Settings") -> tuple[str, str, str] | None:

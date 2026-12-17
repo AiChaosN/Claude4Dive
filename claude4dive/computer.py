@@ -1,54 +1,32 @@
-"""Runs the 17 members of Claude's computer toolset on the local Windows desktop.
+"""Runs the 17 members of Claude's computer toolset on the local desktop.
 
 Claude sees a scaled-down screenshot (e.g. 1280x720 of a 3840x2160 screen) and
 answers in that pixel space; this module maps its coordinates back to physical
 pixels, drives the mouse and keyboard, and returns tool_result content blocks.
+It is shared by every system: the OS calls live in platforms/<system>/ (input for
+the mouse and keyboard, screen for monitors and capture).
 """
 from __future__ import annotations
 
 import base64
-import ctypes
 import io
 import math
 import threading
 import time
 from contextlib import contextmanager
-from ctypes import wintypes
 from typing import Callable, Optional
 
+from .platforms import input as _input  # the platform package sets DPI awareness first
+from .platforms import screen as _screen
+from .errors import ActionError, Interrupted  # noqa: F401  (re-exported: agent.py imports them from here)
 
-def _enable_dpi_awareness() -> None:
-    # Must run before anything reads screen metrics, so that screenshots,
-    # cursor positions and the overlay all use physical pixels.
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # per-monitor aware
-    except Exception:
-        try:
-            ctypes.windll.user32.SetProcessDPIAware()
-        except Exception:
-            pass
-
-
-_enable_dpi_awareness()
-
-import mss  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 from pynput.keyboard import Controller as KeyboardController  # noqa: E402
-from pynput.keyboard import Key, KeyCode  # noqa: E402
+from pynput.keyboard import Key  # noqa: E402
 from pynput.mouse import Button  # noqa: E402
 from pynput.mouse import Controller as MouseController  # noqa: E402
 
-_MSS = getattr(mss, "MSS", None) or mss.mss  # mss >= 10 renamed the class
-
-
-def list_monitors() -> list[dict]:
-    """Physical monitors (mss order, index 1..n), each with an is_primary flag."""
-    with _MSS() as sct:
-        mons = [dict(m) for m in sct.monitors[1:]]
-    for m in mons:
-        if "is_primary" not in m:
-            m["is_primary"] = m["left"] == 0 and m["top"] == 0
-    return mons
+list_monitors = _screen.list_monitors  # physical monitors, each with an is_primary flag
 
 
 def pick_monitor(choice: str = "primary") -> dict:
@@ -66,149 +44,36 @@ MAX_VISUAL_TOKENS = 4784
 TAKEOVER_DISTANCE = 40
 
 
-class ActionError(Exception):
-    """The action could not run; reported to Claude as an error result."""
-
-
-class Interrupted(Exception):
-    """The user stopped the agent or grabbed the mouse."""
-
-    def __init__(self, reason: str):
-        super().__init__(reason)
-        self.reason = reason  # "stopped" | "takeover"
-
-
-# --------------------------------------------------------------------------
-# Unicode typing through SendInput, so text lands as-is even when a Chinese
-# IME is active (sending virtual-key codes would go through the IME instead).
-# --------------------------------------------------------------------------
-_ULONG_PTR = ctypes.c_size_t
-
-
-class _KEYBDINPUT(ctypes.Structure):
-    _fields_ = [
-        ("wVk", wintypes.WORD),
-        ("wScan", wintypes.WORD),
-        ("dwFlags", wintypes.DWORD),
-        ("time", wintypes.DWORD),
-        ("dwExtraInfo", _ULONG_PTR),
-    ]
-
-
-class _MOUSEINPUT(ctypes.Structure):
-    _fields_ = [
-        ("dx", wintypes.LONG),
-        ("dy", wintypes.LONG),
-        ("mouseData", wintypes.DWORD),
-        ("dwFlags", wintypes.DWORD),
-        ("time", wintypes.DWORD),
-        ("dwExtraInfo", _ULONG_PTR),
-    ]
-
-
-class _HARDWAREINPUT(ctypes.Structure):
-    _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD), ("wParamH", wintypes.WORD)]
-
-
-class _INPUTUNION(ctypes.Union):
-    _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT), ("hi", _HARDWAREINPUT)]
-
-
-class _INPUT(ctypes.Structure):
-    _anonymous_ = ("u",)
-    _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
-
-
-_INPUT_KEYBOARD = 1
-_KEYEVENTF_KEYUP = 0x0002
-_KEYEVENTF_UNICODE = 0x0004
-_user32 = ctypes.WinDLL("user32", use_last_error=True)
-_user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int)
-_user32.SendInput.restype = wintypes.UINT
-
-
-_INPUT_MOUSE = 0
-_MOUSE_MOVE_ABS = 0x0001 | 0x8000 | 0x4000  # MOVE | ABSOLUTE | VIRTUALDESK
-_MOUSE_FLAGS = {  # button -> (down, up)
-    "left": (0x0002, 0x0004), "right": (0x0008, 0x0010), "middle": (0x0020, 0x0040),
-}
-_MOUSE_WHEEL, _MOUSE_HWHEEL = 0x0800, 0x1000
-_user32.GetSystemMetrics.argtypes = (ctypes.c_int,)
-_user32.GetCursorPos.argtypes = (ctypes.POINTER(wintypes.POINT),)
-
-
-def _cursor_pos() -> tuple[int, int]:
-    pt = wintypes.POINT()
-    _user32.GetCursorPos(ctypes.byref(pt))
-    return pt.x, pt.y
-
-
-def _mouse_event(flags: int, x: int = 0, y: int = 0, data: int = 0) -> _INPUT:
-    ev = _INPUT()
-    ev.type = _INPUT_MOUSE
-    if flags & 0x8000:  # absolute: normalise to 0..65535 over the virtual desktop
-        vx, vy = _user32.GetSystemMetrics(76), _user32.GetSystemMetrics(77)
-        vw, vh = max(1, _user32.GetSystemMetrics(78)), max(1, _user32.GetSystemMetrics(79))
-        x = int((x - vx + 0.5) * 65536 / vw)
-        y = int((y - vy + 0.5) * 65536 / vh)
-    ev.mi = _MOUSEINPUT(x, y, ctypes.c_uint32(data).value, flags, 0, 0)
-    return ev
-
-
-def _send_mouse(events: list) -> None:
-    """One SendInput call: Windows never interleaves the user's own input with these events."""
-    arr = (_INPUT * len(events))(*events)
-    if _user32.SendInput(len(events), arr, ctypes.sizeof(_INPUT)) != len(events):
-        raise ActionError("Windows blocked the mouse input (is an elevated window under the pointer?)")
-
-
-def _send_unicode(text: str) -> None:
-    raw = text.encode("utf-16-le")
-    units = [int.from_bytes(raw[i : i + 2], "little") for i in range(0, len(raw), 2)]
-    events = []
-    for unit in units:
-        for flags in (_KEYEVENTF_UNICODE, _KEYEVENTF_UNICODE | _KEYEVENTF_KEYUP):
-            ev = _INPUT()
-            ev.type = _INPUT_KEYBOARD
-            ev.ki = _KEYBDINPUT(0, unit, flags, 0, 0)
-            events.append(ev)
-    if not events:
-        return
-    arr = (_INPUT * len(events))(*events)
-    sent = _user32.SendInput(len(events), arr, ctypes.sizeof(_INPUT))
-    if sent != len(events):
-        raise ActionError("Windows blocked the keyboard input (is an elevated window focused?)")
-
-
 # --------------------------------------------------------------------------
 # Key names: Claude uses xdotool-style names ("Return", "ctrl+s", "alt+Tab").
 # --------------------------------------------------------------------------
-_NAMED_KEYS: dict[str, Key] = {
-    "return": Key.enter, "enter": Key.enter, "kp_enter": Key.enter,
-    "tab": Key.tab, "escape": Key.esc, "esc": Key.esc,
-    "backspace": Key.backspace, "back_space": Key.backspace,
-    "delete": Key.delete, "del": Key.delete, "insert": Key.insert,
-    "space": Key.space, "up": Key.up, "down": Key.down, "left": Key.left, "right": Key.right,
-    "home": Key.home, "end": Key.end,
-    "page_up": Key.page_up, "pageup": Key.page_up, "prior": Key.page_up,
-    "page_down": Key.page_down, "pagedown": Key.page_down, "next": Key.page_down,
-    "caps_lock": Key.caps_lock, "capslock": Key.caps_lock,
-    "ctrl": Key.ctrl, "control": Key.ctrl, "ctrl_l": Key.ctrl_l, "ctrl_r": Key.ctrl_r,
-    "control_l": Key.ctrl_l, "control_r": Key.ctrl_r,
-    "alt": Key.alt, "alt_l": Key.alt_l, "alt_r": Key.alt_r, "option": Key.alt,
-    "shift": Key.shift, "shift_l": Key.shift_l, "shift_r": Key.shift_r,
-    "super": Key.cmd, "super_l": Key.cmd, "super_r": Key.cmd_r, "win": Key.cmd, "windows": Key.cmd,
-    "cmd": Key.cmd, "command": Key.cmd, "meta": Key.cmd,
-    "menu": Key.menu, "print": Key.print_screen, "printscreen": Key.print_screen,
-    "print_screen": Key.print_screen, "pause": Key.pause,
-    "num_lock": Key.num_lock, "scroll_lock": Key.scroll_lock,
-    "audiovolumeup": Key.media_volume_up, "xf86audioraisevolume": Key.media_volume_up,
-    "audiovolumedown": Key.media_volume_down, "xf86audiolowervolume": Key.media_volume_down,
-    "audiomute": Key.media_volume_mute, "xf86audiomute": Key.media_volume_mute,
-    "audioplay": Key.media_play_pause, "xf86audioplay": Key.media_play_pause,
-    "audionext": Key.media_next, "xf86audionext": Key.media_next,
-    "audioprev": Key.media_previous, "xf86audioprev": Key.media_previous,
+_KEY_NAMES = {  # name Claude uses -> pynput Key member (left out where this system's keyboard has none)
+    "return": "enter", "enter": "enter", "kp_enter": "enter",
+    "tab": "tab", "escape": "esc", "esc": "esc",
+    "backspace": "backspace", "back_space": "backspace",
+    "delete": "delete", "del": "delete", "insert": "insert",
+    "space": "space", "up": "up", "down": "down", "left": "left", "right": "right",
+    "home": "home", "end": "end",
+    "page_up": "page_up", "pageup": "page_up", "prior": "page_up",
+    "page_down": "page_down", "pagedown": "page_down", "next": "page_down",
+    "caps_lock": "caps_lock", "capslock": "caps_lock",
+    "ctrl": "ctrl", "control": "ctrl", "ctrl_l": "ctrl_l", "ctrl_r": "ctrl_r",
+    "control_l": "ctrl_l", "control_r": "ctrl_r",
+    "alt": "alt", "alt_l": "alt_l", "alt_r": "alt_r", "option": "alt",
+    "shift": "shift", "shift_l": "shift_l", "shift_r": "shift_r",
+    "super": "cmd", "super_l": "cmd", "super_r": "cmd_r", "win": "cmd", "windows": "cmd",
+    "cmd": "cmd", "command": "cmd", "meta": "cmd",
+    "menu": "menu", "print": "print_screen", "printscreen": "print_screen",
+    "print_screen": "print_screen", "pause": "pause",
+    "num_lock": "num_lock", "scroll_lock": "scroll_lock",
+    "audiovolumeup": "media_volume_up", "xf86audioraisevolume": "media_volume_up",
+    "audiovolumedown": "media_volume_down", "xf86audiolowervolume": "media_volume_down",
+    "audiomute": "media_volume_mute", "xf86audiomute": "media_volume_mute",
+    "audioplay": "media_play_pause", "xf86audioplay": "media_play_pause",
+    "audionext": "media_next", "xf86audionext": "media_next",
+    "audioprev": "media_previous", "xf86audioprev": "media_previous",
 }
+_NAMED_KEYS: dict = {name: getattr(Key, member) for name, member in _KEY_NAMES.items() if hasattr(Key, member)}
 for _i in range(1, 25):
     _k = getattr(Key, f"f{_i}", None)
     if _k is not None:
@@ -219,11 +84,6 @@ _PUNCT_NAMES = {
     "backslash": "\\", "semicolon": ";", "apostrophe": "'", "quote": "'", "grave": "`",
     "bracketleft": "[", "bracketright": "]",
 }
-# US-layout virtual-key codes, so shortcuts such as ctrl+minus work.
-_OEM_VK = {
-    ";": 0xBA, "=": 0xBB, "+": 0xBB, ",": 0xBC, "-": 0xBD, ".": 0xBE, "/": 0xBF,
-    "`": 0xC0, "[": 0xDB, "\\": 0xDC, "]": 0xDD, "'": 0xDE,
-}
 
 
 def _to_key(name: str):
@@ -233,11 +93,7 @@ def _to_key(name: str):
     if low in _PUNCT_NAMES:
         name = _PUNCT_NAMES[low]
     if len(name) == 1:
-        if name.isascii() and name.isalnum():
-            return KeyCode.from_vk(ord(name.upper()))
-        if name in _OEM_VK:
-            return KeyCode.from_vk(_OEM_VK[name])
-        return KeyCode.from_char(name)
+        return _input.char_key(name)
     raise ActionError(f"Unknown key name: {name!r}")
 
 
@@ -274,7 +130,7 @@ def _draw_pointer(img: Image.Image, x: int, y: int) -> None:
     ImageDraw.Draw(img).polygon(poly, fill=(255, 255, 255), outline=(0, 0, 0), width=max(1, round(1.4 * k)))
 
 
-class WindowsComputer:
+class Computer:
     """Works on one monitor (the primary one unless configured otherwise)."""
 
     def __init__(
@@ -301,7 +157,7 @@ class WindowsComputer:
         self.stop_event = threading.Event()
         self._expected_pos: Optional[tuple[int, int]] = None
         # "own": Claude has its own pointer. Each click borrows the system cursor for a
-        # few milliseconds in one atomic SendInput and puts it back, so the user's
+        # few milliseconds in one atomic batch of input events and puts it back, so the user's
         # pointer stays where it was. "shared": Claude moves the real cursor, and the
         # user moving the mouse pauses it (takeover).
         self.own_cursor = cursor != "shared"
@@ -343,9 +199,7 @@ class WindowsComputer:
     # ------------------------------------------------------------ screenshots
     def _grab(self, box: Optional[dict] = None) -> Image.Image:
         region = box or {"left": self.left, "top": self.top, "width": self.width, "height": self.height}
-        with _MSS() as sct:  # one instance per call: mss handles are per-thread on Windows
-            raw = sct.grab(region)
-        return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+        return _screen.grab(region)
 
     def _encode(self, img: Image.Image, quality: int = 82) -> tuple[str, str]:
         buf = io.BytesIO()
@@ -360,7 +214,7 @@ class WindowsComputer:
     def _grab_clean(self, box: Optional[dict] = None) -> Image.Image:
         """Grab without our own overlay in the picture."""
         ov = self.overlay
-        if ov is None or ov.capture_safe:  # Windows already keeps the overlay out of captures
+        if ov is None or ov.capture_safe:  # the system already keeps the overlay out of captures
             return self._grab(box)
         ov.hide_for_capture(True)
         try:
@@ -370,7 +224,7 @@ class WindowsComputer:
 
     def user_pointer(self) -> Optional[tuple[int, int]]:
         """The user's own mouse pointer in screenshot coordinates, or None if it is on another monitor."""
-        x, y = self._parked[0] if self._parked else _cursor_pos()
+        x, y = self._parked[0] if self._parked else _input.cursor_pos()
         if not (self.left <= x < self.left + self.width and self.top <= y < self.top + self.height):
             return None
         return self.to_model(x, y)
@@ -380,7 +234,7 @@ class WindowsComputer:
         if mark_pointer is not None:
             _draw_pointer(img, *mark_pointer)
         ov = self.overlay
-        if ov is not None and ov.has_ink():  # the user's pen strokes, which Windows keeps out of the capture
+        if ov is not None and ov.has_ink():  # the user's pen strokes, which are kept out of the capture
             sx, sy = self.shot_w / self.width, self.shot_h / self.height
             d = ImageDraw.Draw(img)
             for stroke in ov.ink_strokes():
@@ -453,7 +307,7 @@ class WindowsComputer:
         if self._mouse_down:
             try:
                 if self.own_cursor:
-                    _send_mouse([_mouse_event(_MOUSE_FLAGS["left"][1])])
+                    _input.send_mouse([("up", "left")])
                 else:
                     self.mouse.release(Button.left)
             except Exception:
@@ -468,10 +322,10 @@ class WindowsComputer:
             return
         (ux, uy), (px, py) = self._parked
         self._parked = None
-        cx, cy = _cursor_pos()
+        cx, cy = _input.cursor_pos()
         if abs(cx - px) <= 2 and abs(cy - py) <= 2:
             try:
-                _send_mouse([_mouse_event(_MOUSE_MOVE_ABS, ux, uy)])
+                _input.send_mouse([("move", ux, uy)])
             except ActionError:
                 pass
 
@@ -504,16 +358,16 @@ class WindowsComputer:
                 self._sleep(wait)
 
     def _borrow(self, events: list, px: int, py: int, keep: bool = False) -> None:
-        """Move the system cursor to (px, py), run events, and put it back, all in one SendInput.
+        """Move the system cursor to (px, py), run events, and put it back, all in one batch of input events.
         keep=True leaves it there (for hovering) until Claude's next pointer action."""
-        user = self._parked[0] if self._parked else _cursor_pos()
-        seq = [_mouse_event(_MOUSE_MOVE_ABS, px, py)] + events
+        user = self._parked[0] if self._parked else _input.cursor_pos()
+        seq = [("move", px, py)] + events
         if keep:
             self._parked = (user, (px, py))
         else:
-            seq.append(_mouse_event(_MOUSE_MOVE_ABS, *user))
+            seq.append(("move", *user))
             self._parked = None
-        _send_mouse(seq)
+        _input.send_mouse(seq)
 
     def _target(self, params) -> tuple[int, int]:
         """Where a pointer action happens: its coordinate, else where Claude's pointer already is."""
@@ -521,7 +375,7 @@ class WindowsComputer:
             return self.to_screen(params["coordinate"])
         if self._claude_pos is not None:
             return self._claude_pos
-        return _cursor_pos()
+        return _input.cursor_pos()
 
     def _move(self, coord, field: str = "coordinate") -> tuple[int, int]:
         px, py = self.to_screen(coord, field)
@@ -537,10 +391,10 @@ class WindowsComputer:
             self._glide(px, py)
             if self.overlay:
                 self.overlay.ring(px, py)
-            down, up = _MOUSE_FLAGS[{Button.left: "left", Button.right: "right", Button.middle: "middle"}[button]]
+            name = {Button.left: "left", Button.right: "right", Button.middle: "middle"}[button]
             events = []
             for _ in range(count):
-                events += [_mouse_event(down), _mouse_event(up)]
+                events += [("down", name), ("up", name)]
             with self._injecting_keys(), self._holding(mods):
                 self._borrow(events, px, py)
             return [_text_block("OK")]
@@ -597,22 +451,22 @@ class WindowsComputer:
             self._glide(sx, sy)
             if self.overlay:
                 self.overlay.drag(sx, sy, ex, ey)
-            user = self._parked[0] if self._parked else _cursor_pos()
+            user = self._parked[0] if self._parked else _input.cursor_pos()
             self._parked = None
             with self._injecting_keys(), self._holding(mods):
-                _send_mouse([_mouse_event(_MOUSE_MOVE_ABS, sx, sy), _mouse_event(_MOUSE_FLAGS["left"][0])])
+                _input.send_mouse([("move", sx, sy), ("down", "left")])
                 self._mouse_down = True
                 try:
                     steps = 16
                     for i in range(1, steps + 1):
                         x = round(sx + (ex - sx) * i / steps)
                         y = round(sy + (ey - sy) * i / steps)
-                        _send_mouse([_mouse_event(_MOUSE_MOVE_ABS, x, y)])
+                        _input.send_mouse([("move", x, y)])
                         if self.overlay:
                             self.overlay.pointer(x, y)
                         time.sleep(0.012)
                 finally:
-                    _send_mouse([_mouse_event(_MOUSE_FLAGS["left"][1]), _mouse_event(_MOUSE_MOVE_ABS, *user)])
+                    _input.send_mouse([("up", "left"), ("move", *user)])
                     self._mouse_down = False
             self._claude_pos = (ex, ey)
             return [_text_block("OK")]
@@ -647,7 +501,7 @@ class WindowsComputer:
         if self.own_cursor:
             px, py = self._target(params)
             self._glide(px, py)
-            self._borrow([_mouse_event(_MOUSE_FLAGS["left"][0])], px, py, keep=True)
+            self._borrow([("down", "left")], px, py, keep=True)
             self._mouse_down = True
             return [_text_block("OK")]
         self.mouse.press(Button.left)
@@ -659,7 +513,7 @@ class WindowsComputer:
         if self.own_cursor:
             px, py = self._target(params)
             self._glide(px, py)
-            self._borrow([_mouse_event(_MOUSE_FLAGS["left"][1])], px, py)
+            self._borrow([("up", "left")], px, py)
             self._mouse_down = False
             return [_text_block("OK")]
         self.mouse.release(Button.left)
@@ -688,7 +542,7 @@ class WindowsComputer:
         if self.own_cursor:
             px, py = self._target(params)
             self._glide(px, py)
-            wheel = _mouse_event(_MOUSE_HWHEEL, data=dx * 120) if dx else _mouse_event(_MOUSE_WHEEL, data=dy * 120)
+            wheel = ("wheel", dx, 0) if dx else ("wheel", 0, dy)
             with self._injecting_keys(), self._holding(mods):
                 self._borrow([wheel], px, py)
             return [_text_block("OK")]
@@ -709,7 +563,7 @@ class WindowsComputer:
             for ch in text:
                 if ch in "\r\n\t":
                     if chunk:
-                        _send_unicode(chunk)
+                        _input.type_text(chunk)
                         chunk = ""
                     if ch == "\r":
                         continue
@@ -720,11 +574,11 @@ class WindowsComputer:
                     continue
                 chunk += ch
                 if len(chunk) >= 24:
-                    _send_unicode(chunk)
+                    _input.type_text(chunk)
                     chunk = ""
                     self._sleep(0.004)
             if chunk:
-                _send_unicode(chunk)
+                _input.type_text(chunk)
         return [_text_block("OK")]
 
     def _do_key(self, params):
@@ -756,3 +610,6 @@ class WindowsComputer:
             raise ActionError("duration must be a non-negative number of seconds")
         self._sleep(min(float(duration), 300.0))
         return [_text_block("OK")]
+
+
+WindowsComputer = Computer  # the old name, kept for anything that still imports it

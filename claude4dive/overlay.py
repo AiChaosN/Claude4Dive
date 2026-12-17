@@ -6,29 +6,30 @@
   drag arrows and a tag saying what it is doing.
 * hud: the status / answer card, placed where it covers nothing important.
 
-Everything is drawn with Pillow into per-pixel-alpha layered windows
-(UpdateLayeredWindow), so text is anti-aliased and shapes are translucent. The
-windows are click-through, never take focus, stay out of the taskbar and are
-excluded from screen capture (SetWindowDisplayAffinity), so Claude's screenshots
-never contain them. Where Windows refuses that, they are hidden for a moment
-around each screenshot instead.
+Everything is drawn with Pillow and shown in transparent layers from the platform
+layer (platforms/<system>/layers.py): per-pixel alpha, so text is anti-aliased and
+shapes are translucent. The layers are click-through, never take focus and are kept
+out of screen capture, so Claude's screenshots never contain them. Where the system
+refuses that, they are hidden for a moment around each screenshot instead. This file
+is shared by every system; it never calls the OS itself.
 
 All coordinates passed in are physical screen pixels.
 """
 from __future__ import annotations
 
-import ctypes
 import math
-import os
 import queue
 import re
 import threading
 import time
 import traceback
-from ctypes import wintypes
 from typing import Optional
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+from .platforms import layers as _layers
+from .platforms import screen as _screen
+from .platforms import system as _system
 
 ACCENT = (217, 119, 87)
 CARD_BG = (28, 27, 25, 242)
@@ -37,263 +38,25 @@ MUTED = (165, 161, 152, 255)
 TONES = {"busy": ACCENT, "listen": (127, 182, 133), "confirm": (232, 176, 75), "error": (229, 103, 90),
          "idle": (138, 135, 127), "done": (127, 182, 133)}
 
-# --------------------------------------------------------------------- Win32
-_u32 = ctypes.WinDLL("user32", use_last_error=True)
-_g32 = ctypes.WinDLL("gdi32", use_last_error=True)
-_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-
-LRESULT = ctypes.c_ssize_t
-WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
-
-WS_POPUP = 0x80000000
-WS_EX_TOPMOST = 0x00000008
-WS_EX_TRANSPARENT = 0x00000020
-WS_EX_TOOLWINDOW = 0x00000080
-WS_EX_LAYERED = 0x00080000
-WS_EX_NOACTIVATE = 0x08000000
-WDA_EXCLUDEFROMCAPTURE = 0x11
-SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
-HWND_TOPMOST = wintypes.HWND(-1)
-SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0004, 0x0010
-WM_NCHITTEST, WM_MOUSEACTIVATE, WM_APP = 0x0084, 0x0021, 0x8000
-WM_SETCURSOR, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN = 0x0020, 0x0200, 0x0201, 0x0202, 0x0204
-HTTRANSPARENT, HTCLIENT, MA_NOACTIVATE = -1, 1, 3
-GWL_EXSTYLE, IDC_CROSS, IDC_SIZEALL = -20, 32515, 32646
-WM_RBUTTONUP, WM_CAPTURECHANGED = 0x0205, 0x0215
 INK = (235, 64, 52)  # the user's pen
-PM_REMOVE, QS_ALLINPUT = 0x0001, 0x04FF
-ULW_ALPHA, AC_SRC_ALPHA = 0x02, 0x01
-
-
-class _WNDCLASSEXW(ctypes.Structure):
-    _fields_ = [("cbSize", wintypes.UINT), ("style", wintypes.UINT), ("lpfnWndProc", WNDPROC),
-                ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HINSTANCE),
-                ("hIcon", wintypes.HICON), ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HBRUSH),
-                ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR), ("hIconSm", wintypes.HICON)]
-
-
-class _BITMAPINFOHEADER(ctypes.Structure):
-    _fields_ = [("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
-                ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
-                ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG),
-                ("biYPelsPerMeter", wintypes.LONG), ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD)]
-
-
-class _BLENDFUNCTION(ctypes.Structure):
-    _fields_ = [("BlendOp", ctypes.c_ubyte), ("BlendFlags", ctypes.c_ubyte),
-                ("SourceConstantAlpha", ctypes.c_ubyte), ("AlphaFormat", ctypes.c_ubyte)]
-
-
-class _RECT(ctypes.Structure):
-    _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG), ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
-
-
-class _MONITORINFO(ctypes.Structure):
-    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", _RECT), ("rcWork", _RECT), ("dwFlags", wintypes.DWORD)]
-
-
-def _sig(fn, args, res=wintypes.BOOL):
-    fn.argtypes, fn.restype = args, res
-
-
-_sig(_u32.DefWindowProcW, [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM], LRESULT)
-_sig(_u32.RegisterClassExW, [ctypes.POINTER(_WNDCLASSEXW)], wintypes.ATOM)
-_sig(_u32.CreateWindowExW, [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_int,
-                            ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND, wintypes.HMENU,
-                            wintypes.HINSTANCE, wintypes.LPVOID], wintypes.HWND)
-_sig(_u32.ShowWindow, [wintypes.HWND, ctypes.c_int])
-_sig(_u32.SetWindowPos, [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                         wintypes.UINT])
-_sig(_u32.UpdateLayeredWindow, [wintypes.HWND, wintypes.HDC, ctypes.POINTER(wintypes.POINT),
-                                ctypes.POINTER(wintypes.SIZE), wintypes.HDC, ctypes.POINTER(wintypes.POINT),
-                                wintypes.COLORREF, ctypes.POINTER(_BLENDFUNCTION), wintypes.DWORD])
-_sig(_u32.GetDC, [wintypes.HWND], wintypes.HDC)
-_sig(_u32.ReleaseDC, [wintypes.HWND, wintypes.HDC], ctypes.c_int)
-_sig(_u32.SetWindowDisplayAffinity, [wintypes.HWND, wintypes.DWORD])
-_sig(_u32.PeekMessageW, [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT])
-_sig(_u32.TranslateMessage, [ctypes.POINTER(wintypes.MSG)])
-_sig(_u32.DispatchMessageW, [ctypes.POINTER(wintypes.MSG)], LRESULT)
-_sig(_u32.MsgWaitForMultipleObjects, [wintypes.DWORD, ctypes.c_void_p, wintypes.BOOL, wintypes.DWORD,
-                                      wintypes.DWORD], wintypes.DWORD)
-_sig(_u32.PostMessageW, [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM])
-_sig(_u32.MonitorFromPoint, [wintypes.POINT, wintypes.DWORD], wintypes.HMONITOR)
-_sig(_u32.GetMonitorInfoW, [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)])
-_sig(_g32.CreateCompatibleDC, [wintypes.HDC], wintypes.HDC)
-_sig(_g32.CreateDIBSection, [wintypes.HDC, ctypes.POINTER(_BITMAPINFOHEADER), wintypes.UINT,
-                             ctypes.POINTER(ctypes.c_void_p), wintypes.HANDLE, wintypes.DWORD], wintypes.HBITMAP)
-_sig(_g32.SelectObject, [wintypes.HDC, wintypes.HGDIOBJ], wintypes.HGDIOBJ)
-_sig(_g32.DeleteObject, [wintypes.HGDIOBJ])
-_sig(_g32.DeleteDC, [wintypes.HDC])
-_sig(_k32.GetModuleHandleW, [wintypes.LPCWSTR], wintypes.HMODULE)
-_GetLong = getattr(_u32, "GetWindowLongPtrW", _u32.GetWindowLongW)
-_SetLong = getattr(_u32, "SetWindowLongPtrW", _u32.SetWindowLongW)
-_sig(_GetLong, [wintypes.HWND, ctypes.c_int], ctypes.c_ssize_t)
-_sig(_SetLong, [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t], ctypes.c_ssize_t)
-_sig(_u32.SetCapture, [wintypes.HWND], wintypes.HWND)
-_sig(_u32.ReleaseCapture, [])
-_sig(_u32.LoadCursorW, [wintypes.HINSTANCE, ctypes.c_void_p], wintypes.HANDLE)
-_sig(_u32.GetCursorPos, [ctypes.POINTER(wintypes.POINT)])
-_sig(_u32.SetCursor, [wintypes.HANDLE], wintypes.HANDLE)
-
-
-def _monitor_info(x: int, y: int) -> tuple[tuple[int, int, int, int], float]:
-    """Work area (without the taskbar) of the monitor at (x, y), and its scale factor."""
-    hmon = _u32.MonitorFromPoint(wintypes.POINT(x, y), 2)  # MONITOR_DEFAULTTONEAREST
-    info = _MONITORINFO()
-    info.cbSize = ctypes.sizeof(_MONITORINFO)
-    work = (x, y, x + 1920, y + 1040)
-    if _u32.GetMonitorInfoW(hmon, ctypes.byref(info)):
-        r = info.rcWork
-        work = (r.left, r.top, r.right, r.bottom)
-    scale = 1.0
-    try:
-        dx, dy = wintypes.UINT(), wintypes.UINT()
-        if ctypes.windll.shcore.GetDpiForMonitor(wintypes.HMONITOR(hmon), 0, ctypes.byref(dx), ctypes.byref(dy)) == 0:
-            scale = dx.value / 96
-    except Exception:
-        pass
-    return work, max(1.0, scale)
-
-
-def _monitor_work_at(x: int, y: int) -> Optional[tuple[int, int, int, int]]:
-    """Work area of the monitor at (x, y), or None when no monitor is there (say it was unplugged)."""
-    hmon = _u32.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 0)  # MONITOR_DEFAULTTONULL
-    if not hmon:
-        return None
-    info = _MONITORINFO()
-    info.cbSize = ctypes.sizeof(_MONITORINFO)
-    if not _u32.GetMonitorInfoW(hmon, ctypes.byref(info)):
-        return None
-    r = info.rcWork
-    return (r.left, r.top, r.right, r.bottom)
-
-
-_HANDLERS: dict = {}  # hwnd -> handler(hwnd, msg, lparam): the pen catcher and the two movable cards
-
-
-def _wndproc(hwnd, msg, wparam, lparam):
-    handler = _HANDLERS.get(hwnd)
-    if handler is not None:
-        r = handler(hwnd, msg, lparam)
-        if r is not None:
-            return r
-    if msg == WM_NCHITTEST:
-        return HTTRANSPARENT
-    if msg == WM_MOUSEACTIVATE:
-        return MA_NOACTIVATE
-    return _u32.DefWindowProcW(hwnd, msg, wparam, lparam)
-
-
-_WNDPROC_REF = WNDPROC(_wndproc)  # must outlive every window
-_CLASS = "Claude4diveLayer"
-
-
-def _register_class() -> wintypes.HINSTANCE:
-    hinst = _k32.GetModuleHandleW(None)
-    wc = _WNDCLASSEXW()
-    wc.cbSize = ctypes.sizeof(_WNDCLASSEXW)
-    wc.lpfnWndProc = _WNDPROC_REF
-    wc.hInstance = hinst
-    wc.lpszClassName = _CLASS
-    _u32.RegisterClassExW(ctypes.byref(wc))  # fails harmlessly if already registered
-    return hinst
-
-
-class _Layer:
-    """One click-through, never-focused, per-pixel-alpha window."""
-
-    def __init__(self, hinst, name: str):
-        ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST
-        self.hwnd = _u32.CreateWindowExW(ex, _CLASS, name, WS_POPUP, 0, 0, 1, 1, None, None, hinst, None)
-        if not self.hwnd:
-            raise OSError(f"CreateWindowExW failed ({ctypes.get_last_error()})")
-        try:
-            self.excluded = bool(_u32.SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE))
-        except Exception:
-            self.excluded = False
-        self.shown = False
-        self.just_shown = False
-        self.suppressed = False
-        self.last: Optional[tuple[Image.Image, int, int]] = None
-
-    def show(self, img: Image.Image, x: int, y: int) -> None:
-        self.last = (img, x, y)
-        if self.suppressed:
-            return
-        _update_layered(self.hwnd, img, x, y)
-        if not self.shown:
-            _u32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
-            self.shown = self.just_shown = True
-
-    def hide(self) -> None:
-        self.last = None
-        if self.shown:
-            _u32.ShowWindow(self.hwnd, SW_HIDE)
-            self.shown = False
-
-    def suppress(self, on: bool) -> None:
-        self.suppressed = on
-        if on and self.shown:
-            _u32.ShowWindow(self.hwnd, SW_HIDE)
-            self.shown = False
-        elif not on and self.last is not None:
-            self.show(*self.last)
-
-    def raise_top(self) -> None:
-        _u32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
-
-    def set_click_through(self, on: bool) -> None:
-        ex = _GetLong(self.hwnd, GWL_EXSTYLE)
-        _SetLong(self.hwnd, GWL_EXSTYLE, (ex | WS_EX_TRANSPARENT) if on else (ex & ~WS_EX_TRANSPARENT))
-
-
-def _update_layered(hwnd, img: Image.Image, x: int, y: int) -> None:
-    w, h = img.size
-    r, g, b, a = img.convert("RGBa").split()  # premultiplied, as UpdateLayeredWindow wants
-    data = Image.merge("RGBA", (b, g, r, a)).tobytes()  # byte order BGRA
-    screen = _u32.GetDC(None)
-    mem = _g32.CreateCompatibleDC(screen)
-    bmi = _BITMAPINFOHEADER(ctypes.sizeof(_BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
-    bits = ctypes.c_void_p()
-    hbmp = _g32.CreateDIBSection(mem, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
-    try:
-        if not hbmp or not bits:
-            raise OSError("CreateDIBSection failed")
-        ctypes.memmove(bits, data, len(data))
-        old = _g32.SelectObject(mem, hbmp)
-        blend = _BLENDFUNCTION(0, 0, 255, AC_SRC_ALPHA)
-        ok = _u32.UpdateLayeredWindow(hwnd, screen, ctypes.byref(wintypes.POINT(x, y)),
-                                      ctypes.byref(wintypes.SIZE(w, h)), mem, ctypes.byref(wintypes.POINT(0, 0)),
-                                      0, ctypes.byref(blend), ULW_ALPHA)
-        _g32.SelectObject(mem, old)
-        if not ok:
-            raise OSError(f"UpdateLayeredWindow failed ({ctypes.get_last_error()})")
-    finally:
-        if hbmp:
-            _g32.DeleteObject(hbmp)
-        _g32.DeleteDC(mem)
-        _u32.ReleaseDC(None, screen)
+_monitor_info = _screen.monitor_info  # (work area, scale) of the monitor at a point
+_monitor_work_at = _screen.monitor_work_at  # work area at a point, or None off every monitor
 
 
 # ----------------------------------------------------------------- drawing
-_FONT_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
 _fonts: dict = {}
 
 
 def _font(size: float, bold: bool = False) -> ImageFont.FreeTypeFont:
     key = (round(size), bold)
     if key not in _fonts:
-        names = (["msyhbd.ttc", "msyh.ttc"] if bold else ["msyh.ttc"]) + ["simhei.ttf", "segoeui.ttf"]
         font = None
-        for name in names:
-            for index in (1, 0):  # 1 = Microsoft YaHei UI
-                try:
-                    font = ImageFont.truetype(os.path.join(_FONT_DIR, name), key[0], index=index)
-                    break
-                except Exception:
-                    continue
-            if font:
+        for path, index in _system.ui_fonts(bold):  # the system's CJK UI fonts, best first
+            try:
+                font = ImageFont.truetype(path, key[0], index=index)
                 break
+            except Exception:
+                continue
         _fonts[key] = font or ImageFont.load_default(key[0])
     return _fonts[key]
 
@@ -570,7 +333,7 @@ class Overlay:
         self.places = {k: _valid_place(places.get(k)) for k in ("card", "notes")}
         self.on_moved = None  # callback(name, place or None) after you move or reset a card
         self.ok = False
-        self.capture_safe = False  # True when Windows keeps every layer out of screenshots
+        self.capture_safe = False  # True when the system keeps every layer out of screenshots
         self.has_annotations = False
         self.has_kept = False
         self.pen_on = False
@@ -580,15 +343,15 @@ class Overlay:
         self.ink_gen = 0  # goes up whenever your strokes change
         self._q: "queue.Queue[tuple]" = queue.Queue()
         self._ready = threading.Event()
-        self._wake_hwnd = None
+        self._host = None  # the platform's layer host, once the overlay thread has made the layers
         threading.Thread(target=self._run, name="overlay", daemon=True).start()
         self._ready.wait(5)
 
     # Thread-safe API ------------------------------------------------------
     def _put(self, *cmd) -> None:
         self._q.put(cmd)
-        if self._wake_hwnd:
-            _u32.PostMessageW(self._wake_hwnd, WM_APP, 0, 0)
+        if self._host is not None:
+            self._host.wake()
 
     def set_active(self, active: bool) -> None:
         self._put("active", bool(active))
@@ -694,22 +457,20 @@ class Overlay:
     # Overlay thread ---------------------------------------------------------
     def _run(self) -> None:
         try:
-            hinst = _register_class()
-            self.board = _Layer(hinst, "Claude4dive board")
-            self.catcher = _Layer(hinst, "Claude4dive pen")  # takes the mouse in pen mode
-            self.ink = _Layer(hinst, "Claude4dive ink")
-            self.note_card = _Layer(hinst, "Claude4dive notes")
-            self.fx = _Layer(hinst, "Claude4dive pointer")
-            self.card = _Layer(hinst, "Claude4dive HUD")
+            host = _layers.Host()
+            self.board = host.layer("Claude4dive board")
+            self.catcher = host.layer("Claude4dive pen")  # takes the mouse in pen mode
+            self.ink = host.layer("Claude4dive ink")
+            self.note_card = host.layer("Claude4dive notes")
+            self.fx = host.layer("Claude4dive pointer")
+            self.card = host.layer("Claude4dive HUD")
             self.layers = (self.board, self.catcher, self.ink, self.note_card, self.fx, self.card)  # bottom to top
             self.capture_safe = all(layer.excluded for layer in self.layers)
-            self._cross = _u32.LoadCursorW(None, ctypes.c_void_p(IDC_CROSS))
-            self._move_cursor = _u32.LoadCursorW(None, ctypes.c_void_p(IDC_SIZEALL))
-            _HANDLERS[self.catcher.hwnd] = self._pen_event
-            _HANDLERS[self.card.hwnd] = lambda h, m, lp: self._drag_event("card", h, m)
-            _HANDLERS[self.note_card.hwnd] = lambda h, m, lp: self._drag_event("notes", h, m)
+            self.catcher.handler = self._pen_event
+            self.card.handler = lambda event, x, y: self._drag_event("card", event, x, y)
+            self.note_card.handler = lambda event, x, y: self._drag_event("notes", event, x, y)
             self.work, self.s = _monitor_info(self.left + self.width // 2, self.top + self.height // 2)
-            self._wake_hwnd = self.board.hwnd
+            self._host = host
         except Exception:
             traceback.print_exc()
             self._ready.set()
@@ -741,12 +502,9 @@ class Overlay:
         self.view: dict = {}
         self.timers: list[tuple] = []
         dirty = {"board", "fx", "card", "ink", "notes"}
-        msg = wintypes.MSG()
         while True:
             try:
-                while _u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_REMOVE):
-                    _u32.TranslateMessage(ctypes.byref(msg))
-                    _u32.DispatchMessageW(ctypes.byref(msg))
+                host.pump()  # mouse events for the pen and the cards run their handlers here
                 now = time.monotonic()
                 while True:
                     try:
@@ -786,7 +544,7 @@ class Overlay:
                 self._sync_card_grab()
                 dirty = set()
                 timeout = 16 if (animating or self.timers or self.drawing) else 250
-                _u32.MsgWaitForMultipleObjects(0, None, False, timeout, QS_ALLINPUT)
+                host.wait(timeout)
             except Exception:
                 traceback.print_exc()
                 time.sleep(0.5)
@@ -860,7 +618,7 @@ class Overlay:
         if kind == "pen":
             if not cmd[1] and self.drawing:
                 self.drawing = False
-                _u32.ReleaseCapture()
+                self._host.release_mouse()
             return {"ink", "card"}
         if kind == "hud":
             self.view = cmd[1] or {}
@@ -1293,34 +1051,33 @@ class Overlay:
                 mv["grab"] = want
                 layer.set_click_through(not want)
 
-    def _drag_event(self, name: str, hwnd, msg):
-        """Mouse messages for a movable card (overlay thread). None: default handling."""
+    def _drag_event(self, name: str, event: str, x=None, y=None):
+        """Mouse events for a movable card (overlay thread), from the platform layer. None: default handling."""
         mv = self.mv[name]
-        if msg == WM_NCHITTEST:
-            return HTCLIENT if mv["grab"] else HTTRANSPARENT
+        if event == "hittest":
+            return bool(mv["grab"])
         if not mv["grab"]:
             return None
-        if msg == WM_SETCURSOR:
-            _u32.SetCursor(self._move_cursor)
-            return 1
-        pt = wintypes.POINT()
-        _u32.GetCursorPos(ctypes.byref(pt))
-        if msg == WM_LBUTTONDOWN and mv["geom"]:
-            mv["drag"] = (pt.x - mv["geom"][0], pt.y - mv["geom"][1])
-            _u32.SetCapture(hwnd)
-            return 0
-        if msg == WM_MOUSEMOVE and mv["drag"] is not None and mv["geom"]:
+        if event == "setcursor":
+            return "move"
+        layer = self.card if name == "card" else self.note_card
+        px, py = self._host.cursor_pos()
+        if event == "ldown" and mv["geom"]:
+            mv["drag"] = (px - mv["geom"][0], py - mv["geom"][1])
+            self._host.capture_mouse(layer)
+            return True
+        if event == "move" and mv["drag"] is not None and mv["geom"]:
             _, _, w, h, m = mv["geom"]
-            x, y = self._clamp_card(pt.x - mv["drag"][0], pt.y - mv["drag"][1], w, h)
+            x, y = self._clamp_card(px - mv["drag"][0], py - mv["drag"][1], w, h)
             mv["geom"] = (x, y, w, h, m)
-            _u32.SetWindowPos(hwnd, None, x - m, y - m, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+            layer.move(x - m, y - m)
             if name == "notes":
                 self.notes_rect = (x, y, x + w, y + h)
-            return 0
-        if msg in (WM_LBUTTONUP, WM_CAPTURECHANGED) and mv["drag"] is not None:
+            return True
+        if event in ("lup", "capture_lost") and mv["drag"] is not None:
             mv["drag"] = None
-            if msg == WM_LBUTTONUP:
-                _u32.ReleaseCapture()
+            if event == "lup":
+                self._host.release_mouse()
             if mv["geom"]:
                 x, y, w, h, _ = mv["geom"]
                 mon = _monitor_work_at(x + w // 2, y + h // 2) or self.work
@@ -1335,51 +1092,46 @@ class Overlay:
                 self.places[name] = (round(place[0], 4), round(place[1], 4), place[2], tuple(mon))
                 if self.on_moved:
                     self.on_moved(name, self.places[name])
-            return 0
-        if msg == WM_RBUTTONUP:
+            return True
+        if event == "rup":
             self.places[name] = None
             if self.on_moved:
                 self.on_moved(name, None)
             self._put("place_reset")
-            return 0
-        if msg in (WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_MOUSEMOVE):
-            return 0
+            return True
+        if event in ("ldown", "lup", "rdown", "move"):
+            return True
         return None
 
     # ----- your pen
-    def _pen_event(self, hwnd, msg, lparam):
-        """Mouse messages for the catcher window (overlay thread). None: default handling."""
+    def _pen_event(self, event: str, x, y):
+        """Mouse events for the catcher layer (overlay thread), from the platform layer. None: default handling."""
         if not self.pen_on:
             return None
-        if msg == WM_NCHITTEST:
-            return HTCLIENT
-        if msg == WM_MOUSEACTIVATE:
-            return MA_NOACTIVATE
-        if msg == WM_SETCURSOR:
-            _u32.SetCursor(self._cross)
-            return 1
-        if msg not in (WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_LBUTTONUP, WM_RBUTTONDOWN):
+        if event == "hittest":
+            return True
+        if event == "setcursor":
+            return "cross"
+        if event not in ("ldown", "move", "lup", "rdown"):
             return None
-        x = ctypes.c_short(lparam & 0xFFFF).value + self.left
-        y = ctypes.c_short((lparam >> 16) & 0xFFFF).value + self.top
         with self._ink_lock:
-            if msg == WM_LBUTTONDOWN:
-                _u32.SetCapture(hwnd)
+            if event == "ldown":
+                self._host.capture_mouse(self.catcher)
                 self.drawing = True
                 self._strokes.append([(x, y)])
-            elif msg == WM_MOUSEMOVE and self.drawing and self._strokes:
+            elif event == "move" and self.drawing and self._strokes:
                 lx, ly = self._strokes[-1][-1]
                 if abs(x - lx) + abs(y - ly) >= 2:
                     self._strokes[-1].append((x, y))
-            elif msg == WM_LBUTTONUP and self.drawing:
+            elif event == "lup" and self.drawing:
                 self.drawing = False
-                _u32.ReleaseCapture()
-            elif msg == WM_RBUTTONDOWN:  # right click: wipe
+                self._host.release_mouse()
+            elif event == "rdown":  # right click: wipe
                 self._strokes = []
-        if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN):
+        if event in ("ldown", "rdown"):
             self.ink_gen += 1
         self.ink_dirty = True
-        return 0
+        return True
 
     def _render_ink(self) -> None:
         s = self.s

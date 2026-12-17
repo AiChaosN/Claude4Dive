@@ -16,17 +16,18 @@ from typing import Callable, Optional
 import anthropic
 
 from .colors import parse_color
-from .computer import ActionError, Interrupted, WindowsComputer
+from .computer import ActionError, Computer, Interrupted
+from .platforms import system as _system
 from .config import MODELS, MODES, PRICES, ROOT, Settings
 from .hud import describe_action
 from . import transcript
 
 READ_ONLY_ACTIONS = {"screenshot", "zoom", "wait", "cursor_position"}  # everything else may change the screen
 
-_PROMPT_HEAD = """You are Claude4dive, an assistant that operates the user's Windows computer in real time with the computer tools. The user speaks (speech-to-text, so expect homophones, missing punctuation and filler words) or types, usually in Chinese. Work out what they mean and do it.
+_PROMPT_HEAD = """You are Claude4dive, an assistant that operates the user's <<COMPUTER>> in real time with the computer tools. The user speaks (speech-to-text, so expect homophones, missing punctuation and filler words) or types, usually in Chinese. Work out what they mean and do it.
 
 Speed matters. The user is watching and waiting:
-- Prefer the fastest reliable route: keyboard shortcuts, the Start menu search (press the Windows key, type the app name, press Enter), the browser address bar, direct URLs, and Ctrl+L / Ctrl+T / Alt+Tab.
+- Prefer the fastest reliable route: keyboard shortcuts, <<ROUTES>>.
 - When you are confident of the outcome, put several actions in one turn (for example: click a field, type, press Enter).
 - After every batch of actions, a fresh screenshot is attached at the end. Do not end a batch with wait or screenshot; wait only when something is visibly still loading. Use zoom to read small text instead of guessing.
 - Coordinates are in the pixel space of the screenshots you receive.
@@ -112,7 +113,8 @@ _CONFIRM_RELAXED = (
 
 def system_prompt(own_cursor: bool = True, confirm: str = "relaxed", thinker: bool = False) -> str:
     rule = _CONFIRM_STRICT if confirm == "strict" else _CONFIRM_RELAXED
-    return (_PROMPT_HEAD + (_POINTER_OWN if own_cursor else _POINTER_SHARED) + _CANVAS
+    head = _PROMPT_HEAD.replace("<<COMPUTER>>", _system.PROMPT_COMPUTER).replace("<<ROUTES>>", _system.PROMPT_ROUTES)
+    return (head + (_POINTER_OWN if own_cursor else _POINTER_SHARED) + _CANVAS
             + (_THINKER if thinker else "") + _PROMPT_TAIL.replace("<<CONFIRM_RULE>>", rule))
 
 
@@ -462,7 +464,7 @@ def _append_journal(entry: dict) -> None:
 
 
 class Agent:
-    def __init__(self, computer: WindowsComputer, settings: Settings, emit: Callable[[dict], None], overlay=None):
+    def __init__(self, computer: Computer, settings: Settings, emit: Callable[[dict], None], overlay=None):
         self._client: Optional[anthropic.Anthropic] = None
         self.computer = computer
         self.settings = settings

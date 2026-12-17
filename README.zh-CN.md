@@ -34,6 +34,8 @@
 
 **[在线阅读完整的实现原理 →](https://aichaosn.github.io/Claude4Dive/how-it-works.html?lang=zh)**（点图也可以打开）。架构图可以一步步点亮，中英双语，源文件是 [docs/how-it-works.html](docs/how-it-works.html)。
 
+跟操作系统打交道的部分（键鼠输入、透明画布、截屏、打开面板）都放在 [`claude4dive/platforms/`](claude4dive/platforms/) 里，每个系统一份实现，启动时自动选；其余部分（语音、Agent 循环、面板、后台 Claude Code）是共用的。目前实现了 Windows，macOS 在计划中。
+
 ## 需要准备
 
 - **Windows 10 / 11**，Python 3.10 或更新版本。
